@@ -62,10 +62,11 @@ clean: ## Remove all build directories (the next build configures them again)
 ##@ Test
 
 .PHONY: test
-test: build ## Run Shoe's tests: the configuration, sessions, and the unit tests
+test: build ## Run Shoe's tests: the configuration, sessions, docs, and the unit tests
 	$(MESON) test -C $(DEBUG_DIR) config sessions shoed --print-errorlogs
 	@# Debug builds run foot's unit tests at startup
 	SHOE_QUIET_CRASH=1 ./$(DEBUG_DIR)/macos/shoe --version
+	python3 macos/site/build-docs.py --check
 
 .PHONY: smoke
 smoke: build ## Run Shoe for real, in windows: all smoke tests, or ARGS=splits for one
@@ -106,7 +107,8 @@ deps: ## Install the build tools with Homebrew (meson, ninja, bison)
 	brew install meson ninja bison
 
 .PHONY: site
-site: ## Serve the website (macos/site) at http://localhost:8000
+site: ## Build docs and serve the website (macos/site) at http://localhost:8000
+	python3 macos/site/build-docs.py
 	python3 -m http.server 8000 --bind 127.0.0.1 --directory macos/site
 
 .PHONY: help

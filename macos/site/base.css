@@ -1,0 +1,240 @@
+/* Shared design foundation for Shoe landing page and documentation */
+
+:root {
+  color-scheme: light;
+  --page-bg: #ffffff;
+  --surface: #f2f2f2;
+  --surface-2: #fafafa;
+  --stage-bg: #0c0c0e;
+  --stage-surface: #151518;
+  --stage-border: rgba(255, 255, 255, 0.1);
+  --ink: #0a0a0a;
+  --ink-2: #525252;
+  --ink-3: #8a8a8a;
+  --ink-4: #b5b5b5;
+  --line: #e5e5e5;
+  --line-strong: #d4d4d4;
+  --pill-bg: #0a0a0a;
+  --pill-fg: #ffffff;
+  --pill-sec-bg: #ffffff;
+  --pill-sec-fg: #0a0a0a;
+  --accent: #0a84ff;
+  --highlight: #fde047;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Live terminal preview palette (default: Grok Night; updated by themes.js) */
+  --t-bg: #0a0a0a; --t-fg: #e1e1e1;
+  --t-r0: #111111; --t-r1: #f7768e; --t-r2: #9ece6a; --t-r3: #e0af68;
+  --t-r4: #7aa2f7; --t-r5: #bb9af7; --t-r6: #1abc9c; --t-r7: #c8c8c8;
+  --t-b0: #6c6c6c; --t-b1: #f7768e; --t-b2: #8bc34a; --t-b3: #ff9e64;
+  --t-b4: #7aa2f7; --t-b5: #9d7cd8; --t-b6: #3a95ab; --t-b7: #e1e1e1;
+  --t-sel-bg: #323237; --t-sel-fg: #e1e1e1; --t-cursor: #bb9af7;
+}
+
+[data-mode="dark"] {
+  color-scheme: dark;
+  --page-bg: #080809;
+  --surface: #121214;
+  --surface-2: #111113;
+  --stage-bg: #000000;
+  --stage-surface: #101012;
+  --stage-border: rgba(255, 255, 255, 0.1);
+  --ink: #f5f5f4;
+  --ink-2: #a8a29e;
+  --ink-3: #78716c;
+  --ink-4: #57534e;
+  --line: #232220;
+  --line-strong: #353330;
+  --pill-bg: #f5f5f4;
+  --pill-fg: #080809;
+  --pill-sec-bg: #121214;
+  --pill-sec-fg: #f5f5f4;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
+body {
+  margin: 0;
+  background: var(--page-bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow-x: clip;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+::selection { background: var(--accent); color: #fff; }
+[data-mode="dark"] ::selection { background: var(--highlight); color: #000; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: inherit; text-decoration: none; }
+img, svg, video { display: block; max-width: 100%; }
+button, input, select { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+code, pre { font-family: var(--mono); }
+kbd {
+  font-family: var(--sans);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.wrap {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding-inline: clamp(20px, 4.5vw, 48px);
+}
+
+.label {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+/* ---------- TOP NAV (Robbie Tilton restraint) ---------- */
+.nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 26px clamp(20px, 4.5vw, 48px) 0;
+  font-size: 15px;
+}
+.nav-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.nav-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+}
+.nav-brand img {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.nav-brand:hover img { transform: translateY(-1px) scale(1.06); }
+.nav-brand:active img { transform: scale(0.96); }
+.nav-right {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  color: var(--ink-2);
+}
+.nav-meta {
+  color: var(--ink-4);
+}
+.nav-link {
+  transition: color 0.15s ease;
+}
+.nav-link:hover,
+.nav-link.is-active {
+  color: var(--ink);
+}
+.nav-link.is-active {
+  font-weight: 500;
+}
+.mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+.mode-btn:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+  transform: scale(1.05);
+}
+
+/* ---------- QUAKE MODAL (shared across landing page & docs) ---------- */
+#quake {
+  top: 0;
+  width: min(100vw, 100vh);
+  width: min(100dvw, 100dvh);
+  max-width: none;
+  height: 48vh;
+  height: 48dvh;
+  max-height: none;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 0 0 14px 14px;
+  background: var(--t-bg);
+  color: var(--t-fg);
+  box-shadow: 0 32px 72px -16px rgba(0, 0, 0, 0.7);
+}
+#quake::backdrop { background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+#quake[open] { animation: quake-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1); }
+#quake.hiding { animation: quake-out 0.18s ease-in forwards; }
+@keyframes quake-in { from { transform: translateY(-100%); } }
+@keyframes quake-out { to { transform: translateY(-100%); } }
+.quake-term {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 14px 16px;
+  overflow-y: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: text;
+}
+#quake-out { white-space: pre-wrap; }
+.quake-link {
+  color: var(--t-r4);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(122, 162, 247, 0.45);
+}
+.quake-link:hover { text-decoration-color: currentColor; }
+.quake-line { display: flex; gap: 8px; }
+.quake-line label { color: var(--t-r5); font-weight: 600; flex-shrink: 0; }
+#quake-in {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  caret-color: var(--t-cursor);
+}
+
+@media (max-width: 640px) {
+  .nav-meta, .nav-hide-sm { display: none; }
+  .nav-right { gap: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  @keyframes quake-in { from { opacity: 0; } }
+  @keyframes quake-out { to { opacity: 0; } }
+}

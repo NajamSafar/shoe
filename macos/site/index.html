@@ -6,6 +6,7 @@
 <title>Shoe: The persistent terminal for Mac</title>
 <meta name="description" content="Shoe is a fast, native macOS terminal emulator and multiplexer. Persistent local and SSH sessions, zero-config port forwarding, and 75 ms startup. Free and open source.">
 <link rel="canonical" href="https://screenisland.com/shoe/">
+<link rel="alternate" type="text/plain" title="LLMs.txt" href="llms.txt">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="prefetch" as="image" href="splits-small.webp">
@@ -40,173 +41,14 @@
 <script>
 try {
   var m = localStorage.getItem('shoe-site-mode');
-  if (m === 'dark') document.documentElement.setAttribute('data-mode', 'dark');
+  var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  if (m === 'dark' || ((!m || m === 'system') && sysDark)) {
+    document.documentElement.setAttribute('data-mode', 'dark');
+  }
 } catch (e) {}
 </script>
+<link rel="stylesheet" href="base.css">
 <style>
-:root {
-  color-scheme: light;
-  --page-bg: #ffffff;
-  --surface: #f2f2f2;
-  --surface-2: #fafafa;
-  --stage-bg: #0c0c0e;
-  --stage-surface: #151518;
-  --stage-border: rgba(255, 255, 255, 0.1);
-  --ink: #0a0a0a;
-  --ink-2: #525252;
-  --ink-3: #8a8a8a;
-  --ink-4: #b5b5b5;
-  --line: #e5e5e5;
-  --line-strong: #d4d4d4;
-  --pill-bg: #0a0a0a;
-  --pill-fg: #ffffff;
-  --pill-sec-bg: #ffffff;
-  --pill-sec-fg: #0a0a0a;
-  --accent: #0a84ff;
-  --highlight: #fde047;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
-  --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-
-  /* Live terminal preview palette (default: Grok Night; updated by themes.js) */
-  --t-bg: #0a0a0a; --t-fg: #e1e1e1;
-  --t-r0: #111111; --t-r1: #f7768e; --t-r2: #9ece6a; --t-r3: #e0af68;
-  --t-r4: #7aa2f7; --t-r5: #bb9af7; --t-r6: #1abc9c; --t-r7: #c8c8c8;
-  --t-b0: #6c6c6c; --t-b1: #f7768e; --t-b2: #8bc34a; --t-b3: #ff9e64;
-  --t-b4: #7aa2f7; --t-b5: #9d7cd8; --t-b6: #3a95ab; --t-b7: #e1e1e1;
-  --t-sel-bg: #323237; --t-sel-fg: #e1e1e1; --t-cursor: #bb9af7;
-}
-
-[data-mode="dark"] {
-  color-scheme: dark;
-  --page-bg: #080809;
-  --surface: #121214;
-  --surface-2: #111113;
-  --stage-bg: #000000;
-  --stage-surface: #101012;
-  --stage-border: rgba(255, 255, 255, 0.1);
-  --ink: #f5f5f4;
-  --ink-2: #a8a29e;
-  --ink-3: #78716c;
-  --ink-4: #57534e;
-  --line: #232220;
-  --line-strong: #353330;
-  --pill-bg: #f5f5f4;
-  --pill-fg: #080809;
-  --pill-sec-bg: #121214;
-  --pill-sec-fg: #f5f5f4;
-}
-
-*, *::before, *::after { box-sizing: border-box; }
-html {
-  -webkit-text-size-adjust: 100%;
-  scroll-behavior: smooth;
-  overflow-x: clip;
-}
-body {
-  margin: 0;
-  background: var(--page-bg);
-  color: var(--ink);
-  font-family: var(--sans);
-  font-size: 16px;
-  line-height: 1.55;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  overflow-x: clip;
-  transition: background-color 0.25s ease, color 0.25s ease;
-}
-::selection { background: var(--accent); color: #fff; }
-[data-mode="dark"] ::selection { background: var(--highlight); color: #000; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-a { color: inherit; text-decoration: none; }
-img, svg, video { display: block; max-width: 100%; }
-button, input, select { font: inherit; color: inherit; }
-[hidden] { display: none !important; }
-code, pre { font-family: var(--mono); }
-kbd {
-  font-family: var(--sans);
-  font-weight: 500;
-  letter-spacing: 0.04em;
-}
-
-.wrap {
-  width: 100%;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding-inline: clamp(20px, 4.5vw, 48px);
-}
-
-.label {
-  margin: 0;
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-
-/* ---------- TOP NAV (Robbie Tilton restraint) ---------- */
-.nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 26px clamp(20px, 4.5vw, 48px) 0;
-  font-size: 15px;
-}
-.nav-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  cursor: pointer;
-}
-.nav-brand img {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.nav-brand:hover img { transform: translateY(-1px) scale(1.06); }
-.nav-brand:active img { transform: scale(0.96); }
-.nav-right {
-  display: flex;
-  align-items: center;
-  gap: 22px;
-  color: var(--ink-2);
-}
-.nav-meta {
-  color: var(--ink-4);
-}
-.nav-link {
-  transition: color 0.15s ease;
-}
-.nav-link:hover { color: var(--ink); }
-.mode-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-2);
-  cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
-}
-.mode-btn:hover {
-  border-color: var(--line-strong);
-  color: var(--ink);
-  transform: scale(1.05);
-}
-
 /* ---------- HERO ---------- */
 .hero {
   text-align: center;
@@ -1203,54 +1045,6 @@ kbd {
 .legal-nav a { text-decoration: none; }
 .legal-nav a:hover { color: var(--ink); }
 
-/* ---------- QUAKE MODAL ---------- */
-#quake {
-  top: 0;
-  width: min(100vw, 100vh);
-  width: min(100dvw, 100dvh);
-  max-width: none;
-  height: 48vh;
-  height: 48dvh;
-  max-height: none;
-  margin: 0 auto;
-  padding: 0;
-  border: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 0 0 14px 14px;
-  background: var(--t-bg);
-  color: var(--t-fg);
-  box-shadow: 0 32px 72px -16px rgba(0, 0, 0, 0.7);
-}
-#quake::backdrop { background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(3px); }
-#quake[open] { animation: quake-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1); }
-#quake.hiding { animation: quake-out 0.18s ease-in forwards; }
-@keyframes quake-in { from { transform: translateY(-100%); } }
-@keyframes quake-out { to { transform: translateY(-100%); } }
-.quake-term {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  padding: 14px 16px;
-  overflow-y: auto;
-  font-family: var(--mono);
-  font-size: 13px;
-  line-height: 1.45;
-  cursor: text;
-}
-#quake-out { white-space: pre-wrap; }
-.quake-line { display: flex; gap: 8px; }
-.quake-line label { color: var(--t-r5); font-weight: 600; }
-#quake-in {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: inherit;
-  caret-color: var(--t-cursor);
-}
-
 /* ---------- RESPONSIVE ---------- */
 @media (max-width: 980px) {
   .split-band { grid-template-columns: minmax(0, 1fr); }
@@ -1372,20 +1166,22 @@ kbd {
 }
 </style>
 </head>
-<body id="top">
+<body id="top" data-site-root="">
 
 <nav class="nav" aria-label="Primary">
-  <button class="nav-brand" type="button" id="nav-quake" title="Open Quake terminal (`)" aria-label="Shoe: open Quake terminal">
-    <img src="favicon.svg" width="26" height="26" alt="">
-    <span>Shoe</span>
-  </button>
+  <div class="nav-left">
+    <button class="nav-brand" type="button" id="nav-quake" title="Open Quake terminal (`)" aria-label="Shoe: open Quake terminal">
+      <img src="favicon.svg" width="26" height="26" alt="">
+      <span>Shoe</span>
+    </button>
+  </div>
   <div class="nav-right">
     <span class="nav-meta" id="nav-meta">Last update: 12/8/26</span>
-    <a class="nav-link nav-hide-sm" href="#performance">Benchmarks</a>
-    <a class="nav-link nav-hide-sm" href="#playground">CLI</a>
+    <a class="nav-link is-active" href="./" aria-current="page">Home</a>
+    <a class="nav-link" href="docs/">Docs</a>
     <a class="nav-link" href="https://github.com/gobijan/shoe" target="_blank" rel="noopener">GitHub</a>
-    <button class="mode-btn" type="button" id="mode-toggle" aria-label="Toggle dark mode" title="Toggle dark mode">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    <button class="mode-btn" type="button" id="mode-toggle" aria-label="Theme: System (auto)" title="Theme: System (auto)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg>
     </button>
   </div>
 </nav>
@@ -1736,6 +1532,7 @@ kbd {
   <div class="legal-in">
     <p>Built by <a href="https://github.com/gobijan" target="_blank" rel="noopener">Bijan Rahnema</a> on <a href="https://codeberg.org/dnkl/foot" target="_blank" rel="noopener">foot</a> by <a href="https://codeberg.org/dnkl" target="_blank" rel="noopener">Daniel Eklöf</a> and contributors. Independent project, MIT licensed.</p>
     <nav class="legal-nav" aria-label="Footer">
+      <a href="docs/">Docs</a>
       <a href="https://github.com/gobijan/shoe/releases" target="_blank" rel="noopener">Releases</a>
       <a href="https://github.com/gobijan/shoe/issues" target="_blank" rel="noopener">Issues</a>
       <a href="https://github.com/gobijan/shoe/blob/main/.github/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing</a>
@@ -1746,43 +1543,14 @@ kbd {
   </div>
 </div>
 
-<dialog id="quake" aria-label="Quake terminal">
-  <div class="quake-term">
-    <div id="quake-out"></div>
-    <form class="quake-line" id="quake-form">
-      <label for="quake-in">~ ❯</label>
-      <input id="quake-in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Command">
-    </form>
-  </div>
-</dialog>
-
+<script src="theme.js"></script>
 <script src="themes.js"></script>
+<script src="quake.js"></script>
 <script>
 (() => {
   const root = document.documentElement;
   const $ = (s) => document.querySelector(s);
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-
-  // -- Light / Dark page mode toggle ---------------------------------------
-  const modeBtn = $('#mode-toggle');
-  const sunSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
-  const moonSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
-
-  function syncModeUI() {
-    const isDark = root.getAttribute('data-mode') === 'dark';
-    modeBtn.innerHTML = isDark ? sunSvg : moonSvg;
-    modeBtn.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
-    const meta = $('meta[name="theme-color"]');
-    if (meta) meta.content = isDark ? '#080809' : '#ffffff';
-  }
-  syncModeUI();
-  modeBtn.addEventListener('click', () => {
-    const next = root.getAttribute('data-mode') === 'dark' ? 'light' : 'dark';
-    if (next === 'dark') root.setAttribute('data-mode', 'dark');
-    else root.removeAttribute('data-mode');
-    try { localStorage.setItem('shoe-site-mode', next); } catch (e) {}
-    syncModeUI();
-  });
 
   // -- Copy brew command pill ----------------------------------------------
   for (const btn of document.querySelectorAll('[data-copy]')) {
@@ -2038,7 +1806,6 @@ kbd {
   const themeSelect = $('#theme');
   let theme = '';
   let themeChanged = () => {};
-  let showQuake = null;
 
   function applyTheme(name) {
     theme = themes[name] ? name : '';
@@ -2052,6 +1819,7 @@ kbd {
     if (themeSelect) themeSelect.value = theme;
     themeChanged();
   }
+  window.shoeApplyTheme = applyTheme;
 
   if (names.length && themeSelect) {
     const groups = [
@@ -2067,113 +1835,6 @@ kbd {
     }
     $('#theme-wrap').hidden = false;
     themeSelect.addEventListener('change', () => applyTheme(themeSelect.value));
-  }
-
-  // -- Interactive Quake Terminal ------------------------------------------
-  const quake = $('#quake');
-  if (quake && quake.showModal) {
-    const out = $('#quake-out'), input = $('#quake-in'), btn = $('#quake-show');
-    const print = (text, color) => {
-      const d = document.createElement('div');
-      d.textContent = text;
-      if (color) d.style.color = `var(--t-${color})`;
-      out.append(d);
-    };
-    const cmds = {
-      help() {
-        print('shoe      about Shoe 1.0.1');
-        print('install   show Homebrew install command');
-        print('bench     compare Shoe against kitty and Ghostty');
-        print('theme     preview a theme (e.g. theme nord, theme default)');
-        print('quake     show shoe.ini options for the quake terminal');
-        print('clear     clear output');
-        print('exit      close (or press Esc)');
-      },
-      shoe() {
-        print('Shoe 1.0.1: The persistent terminal for Mac', 'r3');
-        print('Stack:   AppKit · Core Animation · CoreText · pixman · shoed');
-        print('Speed:   75 ms startup · 31 MiB idle · 0.04% idle CPU');
-        print('License: MIT (github.com/gobijan/shoe)', 'b0');
-      },
-      install() {
-        print('brew install --cask gobijan/tap/shoe', 'r2');
-        print('or download Shoe.app from github.com/gobijan/shoe/releases');
-      },
-      theme(name) {
-        if (!name) print(names.slice(0, 18).join('  ') + '  … (' + names.length + ' total)');
-        else if (name === 'default' || themes[name]) {
-          applyTheme(name === 'default' ? '' : name);
-          print('Applied theme: ' + name, 'r2');
-        } else {
-          print('Unknown theme: ' + name, 'r1');
-        }
-      },
-      bench() {
-        print('                     Shoe    kitty  Ghostty');
-        print('startup (ms)           75      683      155');
-        print('idle memory (MiB)      31       86       62');
-        print('idle CPU (%)         0.04     0.29     0.65');
-        print('idle wakeups (/s)     0.3      2.3     16.2');
-        print('scrolling (MiB/s)      48        9       46');
-      },
-      quake() {
-        print('[main]', 'r4');
-        print('macos-quake-hotkey=Mod1+grave');
-        print('macos-quake-position=top');
-        print('macos-quake-size=50');
-        print('macos-quake-auto-hide=yes');
-      },
-      clear() { out.replaceChildren(); },
-      exit() { hide(); }
-    };
-    function hide() {
-      if (!quake.open || quake.classList.contains('hiding')) return;
-      quake.classList.add('hiding');
-      quake.addEventListener('animationend', () => {
-        quake.classList.remove('hiding');
-        quake.close();
-      }, { once: true });
-    }
-    function toggleQuake() {
-      if (quake.open) return hide();
-      if (!out.childNodes.length) {
-        print('Shoe 1.0.1 · Quake Terminal. Press Option+` anywhere on macOS.');
-        print('Type help for commands, or press Esc to close.', 'b0');
-      }
-      quake.showModal();
-      input.focus();
-    }
-    $('#quake-form').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const raw = input.value.trim();
-      const [name, ...args] = raw.split(/\s+/);
-      const line = document.createElement('div');
-      line.innerHTML = '<b style="color:var(--t-r5)">~ ❯</b> ';
-      line.append(raw);
-      out.append(line);
-      if (name) {
-        if (Object.hasOwn(cmds, name)) cmds[name](...args);
-        else print(`${name}: command not found (try help)`, 'r1');
-      }
-      input.value = '';
-      input.scrollIntoView({ block: 'nearest' });
-    });
-    quake.addEventListener('cancel', (e) => { e.preventDefault(); hide(); });
-    quake.addEventListener('click', (e) => {
-      if (e.target === quake) hide();
-      else if (!getSelection().toString()) input.focus();
-    });
-    btn.addEventListener('click', toggleQuake);
-    const navQuake = $('#nav-quake');
-    if (navQuake) navQuake.addEventListener('click', toggleQuake);
-    showQuake = toggleQuake;
-    document.addEventListener('keydown', (e) => {
-      if (e.code !== 'Backquote' && e.code !== 'IntlBackslash') return;
-      if (e.metaKey || e.ctrlKey) return;
-      if (!quake.open && e.target.closest('input, textarea, select, [contenteditable]')) return;
-      e.preventDefault();
-      toggleQuake();
-    });
   }
 
   // -- Interactive Command Palette & Live shoe.ini -------------------------
@@ -2242,7 +1903,7 @@ kbd {
           : 'Restored default colors in shoe.ini.';
       };
 
-      if (showQuake) add('Show Quake Terminal', showQuake, { keys: '⌥`' });
+      if (window.shoeToggleQuake) add('Show Quake Terminal', window.shoeToggleQuake, { keys: '⌥`' });
       if (panes.length < MAX_PANES) {
         add('Split Right', () => split(''), { keys: '⌘D' });
         add('Split Down', () => split('down'), { keys: '⇧⌘D' });

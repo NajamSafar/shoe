@@ -28,9 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Generates the site's files; not one of them
-      - run: rm macos/site/make-assets.py
-
       # Keep the nav's "Last update" date and version in sync with the latest
       # commit/release. (Requires the github-pages environment to allow `v*`
       # tags in addition to `main`.)
@@ -46,8 +43,14 @@ jobs:
               -e "s|\(id=\"hero-version\"[^>]*>v\)[^<]*<|\1$v<|" \
               -e "s|\"softwareVersion\": \"[^\"]*\"|\"softwareVersion\": \"$v\"|" \
               macos/site/index.html
-            sed -i -E "s|Shoe [0-9]+\.[0-9]+\.[0-9]+|Shoe $v|g" macos/site/index.html
+            sed -i -E "s|Shoe [0-9]+\.[0-9]+\.[0-9]+|Shoe $v|g" macos/site/index.html macos/site/quake.js
           fi
+
+      # Build and verify static docs (inheriting the updated date & version),
+      # then strip source/generator files before publishing
+      - run: |
+          python3 macos/site/build-docs.py --check
+          rm -rf macos/site/make-assets.py macos/site/build-docs.py macos/site/docs-src macos/site/.gitignore
 
       - uses: actions/upload-pages-artifact@v3
         with:

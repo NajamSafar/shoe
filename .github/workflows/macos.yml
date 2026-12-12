@@ -30,6 +30,9 @@ jobs:
       - name: Test
         run: meson test -C build config sessions shoed --print-errorlogs
 
+      - name: Check docs
+        run: python3 macos/site/build-docs.py --check
+
       - name: Smoke test
         run: macos/smoke-test.py build/macos
 
