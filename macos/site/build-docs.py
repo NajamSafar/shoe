@@ -578,10 +578,15 @@ def render_page_html(page: Page, pages: list[Page], idx: int, version: str, last
 <meta property="og:description" content="{html.escape(page.description, quote=True)}">
 <meta property="og:url" content="{html.escape(page.canonical_url, quote=True)}">
 <meta property="og:image" content="https://screenisland.com/shoe/og.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Shoe: The persistent terminal for Mac. Local and SSH sessions keep running when you quit, sleep, or switch networks.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{html.escape(title_full, quote=True)}">
 <meta name="twitter:description" content="{html.escape(page.description, quote=True)}">
 <meta name="twitter:image" content="https://screenisland.com/shoe/og.jpg">
+<meta name="twitter:image:alt" content="Shoe: The persistent terminal for Mac. Local and SSH sessions keep running when you quit, sleep, or switch networks.">
 <meta name="theme-color" content="#ffffff">
 <script>
 try {{
