@@ -1389,6 +1389,36 @@ create_menu(void)
         NSApp.windowsMenu = menu;
     }
 
+    /* Help (NSApp.helpMenu also provides macOS's built-in menu search field) */
+    {
+        NSMenuItem *item = [[NSMenuItem alloc] init];
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Help"];
+
+        static const struct { NSString *title; NSString *url; } links[] = {
+            {@"Shoe Documentation", @"https://screenisland.com/shoe/docs/"},
+            {@"Search Documentation…", @"https://screenisland.com/shoe/docs/?search=1"},
+            {nil, nil},
+            {@"Configuration Reference", @"https://screenisland.com/shoe/docs/configuration/"},
+            {@"Keyboard Shortcuts", @"https://screenisland.com/shoe/docs/shortcuts/"},
+            {@"Remote Control (shoe @)", @"https://screenisland.com/shoe/docs/cli/"},
+            {nil, nil},
+            {@"Report an Issue…", @"https://github.com/gobijan/shoe/issues"},
+        };
+        for (size_t i = 0; i < ALEN(links); i++) {
+            if (links[i].title == nil) {
+                [menu addItem:[NSMenuItem separatorItem]];
+                continue;
+            }
+            NSMenuItem *link = menu_item(links[i].title, @selector(openHelpURL:), @"", 0);
+            link.representedObject = links[i].url;
+            [menu addItem:link];
+        }
+
+        item.submenu = menu;
+        [bar addItem:item];
+        NSApp.helpMenu = menu;
+    }
+
     NSApp.mainMenu = bar;
 }
 
@@ -1706,6 +1736,13 @@ app_remove_footd(NSString *host)
 - (void)setUpAgents:(id)sender
 {
     agents_set_up();
+}
+
+- (void)openHelpURL:(NSMenuItem *)sender
+{
+    NSString *url = [sender isKindOfClass:[NSMenuItem class]] ? sender.representedObject : nil;
+    if (url != nil)
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:url]];
 }
 
 - (void)quitEndingSessions:(id)sender
