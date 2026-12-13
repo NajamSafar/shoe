@@ -11,7 +11,7 @@ Your shells run inside `shoed`, so they keep going when you quit the app, instal
 
 ## What Shoe does
 
-**Nothing is lost when you quit or restart.** Close Shoe (<kbd>⌘Q</kbd>) or install an update, and your windows, tabs, splits, scrollback, and running programs reattach right where you left off. After a Mac reboot, your layout and scrollback return with fresh shells in each directory. See [Persistent Sessions](sessions.md).
+**Nothing is lost when you quit or restart.** Close Shoe (<kbd>⌘Q</kbd>) or install an update, and your windows, tabs, splits, scrollback, and running programs reattach right where you left off. After a Mac reboot, your layout and scrollback return with fresh shells in each directory, and programs supporting `OSC 7577` resume automatically. See [Persistent Sessions](sessions.md).
 
 **Remote servers feel local.** Open native tabs and splits on any Linux server or remote Mac via [SSH Remotes](ssh.md) (<kbd>⇧⌘K</kbd>). Shoe auto-installs a single static `shoed` binary into `~/.local/bin` with no `sudo`, reconnects across sleep and Wi-Fi switches, forwards `localhost` ports on <kbd>⌘</kbd>-click, and uploads dragged files or pasted screenshots straight to the server. See [Port Forwarding & File Upload](ports-and-files.md).
 

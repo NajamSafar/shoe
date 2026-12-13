@@ -48,6 +48,69 @@ if [[ -o interactive && -t 1 ]]; then
     builtin typeset -g _foot_executing=
     precmd_functions+=(_foot_precmd)
     preexec_functions+=(_foot_preexec)
+
+    # Program Resume (OSC 7577): run a restored command once after all
+    # startup files and precmd hooks (direnv, mise, prompt themes) have run.
+    if [[ -n ${SHOE_RESUME_FILE-} ]]; then
+        _foot_resume_read() {
+            builtin emulate -L zsh
+            builtin local _rf=$1 _a
+            _foot_resume_args=()
+            [[ -r $_rf && -O $_rf ]] || return 1
+            while IFS= builtin read -r -d '' _a; do
+                _foot_resume_args+=("$_a")
+            done < "$_rf"
+            builtin command rm -f -- "$_rf"
+            (( $#_foot_resume_args > 0 ))
+        }
+
+        _foot_resume_hist() {
+            [[ $1 == ' \_foot_resume'$'\n' ]] && return 1
+            return 0
+        }
+
+        # Runs without emulate -L so MONITOR (Ctrl+Z job control) stays enabled.
+        _foot_resume() {
+            builtin local _rf=${SHOE_RESUME_FILE-}
+            builtin unset SHOE_RESUME_FILE
+            zshaddhistory_functions=(${zshaddhistory_functions:#_foot_resume_hist})
+            builtin local -a _foot_resume_args
+            if _foot_resume_read "$_rf"; then
+                builtin command -- "${_foot_resume_args[@]}"
+            fi
+        }
+
+        _foot_resume_init() {
+            builtin autoload -Uz add-zle-hook-widget
+            add-zle-hook-widget -d line-init _foot_resume_init
+            if [[ -n ${SHOE_RESUME_FILE-} ]]; then
+                BUFFER=' \_foot_resume'
+                builtin zle accept-line
+            fi
+        }
+
+        _foot_resume_schedule() {
+            precmd_functions=(${precmd_functions:#_foot_resume_schedule})
+            [[ -n ${SHOE_RESUME_FILE-} ]] || return 0
+            if [[ -o zle ]]; then
+                builtin autoload -Uz add-zle-hook-widget
+                add-zle-hook-widget line-init _foot_resume_init
+            else
+                builtin local _rf=$SHOE_RESUME_FILE
+                builtin unset SHOE_RESUME_FILE
+                builtin local -a _foot_resume_args
+                if _foot_resume_read "$_rf"; then
+                    builtin print -n '\e]133;C\a'
+                    builtin command -- "${_foot_resume_args[@]}"
+                    builtin local _rret=$?
+                    builtin print -n "\e]133;D;$_rret\a"
+                fi
+            fi
+        }
+
+        zshaddhistory_functions+=(_foot_resume_hist)
+        precmd_functions+=(_foot_resume_schedule)
+    fi
 fi
 
 # The user's ZDOTDIR, and their .zshenv

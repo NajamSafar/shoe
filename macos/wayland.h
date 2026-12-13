@@ -354,9 +354,10 @@ struct wl_window {
     bool command_running;
     struct timespec command_started;
 
-    /* What its programs say about themselves (macos/status.h) */
+    /* What its programs say about themselves (macos/status.h, macos/resume.h) */
     struct status *status;
     int status_told;  /* The state (status_state) the user was last told of */
+    struct resume *resume;
 
     /* The quake terminal's panel (macos/quake.m) */
     bool quake;
@@ -596,6 +597,7 @@ void wayl_command_finished(struct terminal *term, const char *status);
  * 4: progress), the shell's prompt (OSC 133;A), and a full reset (RIS).
  */
 void wayl_program_status(struct terminal *term, const char *report);
+void wayl_program_resume(struct terminal *term, const char *report);
 void wayl_progress(struct terminal *term, const char *string);
 void wayl_prompt(struct terminal *term);
 void wayl_hard_reset(struct terminal *term);

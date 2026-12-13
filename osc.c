@@ -1608,6 +1608,10 @@ osc_dispatch(struct terminal *term)
     case 7501:
         wayl_program_status(term, string);
         break;
+
+    case 7577:
+        wayl_program_resume(term, string);
+        break;
 #endif
 
     case 133:

@@ -74,8 +74,10 @@
 #include "control.h"
 #include "footd-bridge.h"
 #include "footd-ports.h"
+#include "resume.h"
 #include "session-mux.h"
 #include "session-protocol.h"
+#include "shell-integration.h"
 #include "snapshot.h"
 #include "status.h"
 #include "terminal.h"
@@ -184,6 +186,9 @@ struct session {
      */
     struct client *last_client;
     uint64_t last_token;
+
+    /* One-shot OSC 7577 resume file to unlink if the shell exits before reading it */
+    char *resume_file;
 };
 
 struct client {
@@ -1198,6 +1203,11 @@ session_free(struct session *s)
         free(s->conf);
     }
 
+    if (s->resume_file != NULL) {
+        unlink(s->resume_file);
+        free(s->resume_file);
+    }
+
     bytes_free(&s->input);
     bytes_free(&s->tail);
     free(s);
@@ -1214,7 +1224,7 @@ session_free(struct session *s)
  * Returns a list to free (its strings too).
  */
 static char **
-session_environment(uint64_t id, char **envp)
+session_environment(uint64_t id, char **envp, const char *resume_token, const char *resume_file)
 {
     size_t count = 0;
     while (envp[count] != NULL)
@@ -1228,11 +1238,13 @@ session_environment(uint64_t id, char **envp)
         browser = browser || (strncmp(envp[i], "BROWSER=", 8) == 0 && envp[i][8] != '\0');
     }
 
-    char **env = xcalloc(count + 4, sizeof(env[0]));
+    char **env = xcalloc(count + 6, sizeof(env[0]));
     size_t n = 0;
     for (size_t i = 0; i < count; i++) {
         if (strncmp(envp[i], "SHOE_SESSION=", 13) == 0 ||
-            strncmp(envp[i], "SHOED_SOCKET=", 13) == 0)
+            strncmp(envp[i], "SHOED_SOCKET=", 13) == 0 ||
+            strncmp(envp[i], "OSC7577_TOKEN=", 14) == 0 ||
+            strncmp(envp[i], "SHOE_RESUME_FILE=", 17) == 0)
         {
             continue;
         }
@@ -1258,6 +1270,10 @@ session_environment(uint64_t id, char **envp)
 
     env[n++] = xasprintf("SHOE_SESSION=%016llx", (unsigned long long)id);
     env[n++] = xasprintf("SHOED_SOCKET=%s", footd.socket_path);
+    if (resume_token != NULL && resume_token[0] != '\0')
+        env[n++] = xasprintf("OSC7577_TOKEN=%s", resume_token);
+    if (resume_file != NULL && resume_file[0] != '\0')
+        env[n++] = xasprintf("SHOE_RESUME_FILE=%s", resume_file);
 
     /*
      * A browser, for a program on a machine without a screen: the one
@@ -1306,12 +1322,110 @@ stand_in_create(void)
         free(dir);
 }
 
+static char *state_folder(void);
+
+static bool
+is_directory(const char *path)
+{
+    if (path == NULL || path[0] != '/')
+        return false;
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode) && access(path, X_OK) == 0;
+}
+
+/* Open and validate the private state folder (0700, owned by current user, not a symlink) */
+static int
+open_state_dir(const char *folder, bool create)
+{
+    if (folder == NULL)
+        return -1;
+    if (create && mkdir(folder, 0700) < 0 && errno != EEXIST)
+        return -1;
+
+    const int dirfd = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dirfd < 0)
+        return -1;
+
+    struct stat st;
+    if (fstat(dirfd, &st) != 0 || !S_ISDIR(st.st_mode) ||
+        st.st_uid != geteuid() || (st.st_mode & 077) != 0)
+    {
+        close(dirfd);
+        return -1;
+    }
+    return dirfd;
+}
+
+/* Write NUL-delimited argv for one-shot shell resume (0600, owned by user) */
+static char *
+resume_write_file(uint64_t id, const struct resume_command *cmd)
+{
+    char *folder = state_folder();
+    if (folder == NULL)
+        return NULL;
+
+    const int dirfd = open_state_dir(folder, true);
+    if (dirfd < 0) {
+        free(folder);
+        return NULL;
+    }
+
+    char rand_tok[RESUME_TOKEN_LEN + 1];
+    if (!resume_token_generate(rand_tok)) {
+        close(dirfd);
+        free(folder);
+        return NULL;
+    }
+
+    char name[64];
+    snprintf(name, sizeof(name), "resume-%016llx-%.12s", (unsigned long long)id, rand_tok);
+    resume_wipe(rand_tok, sizeof(rand_tok));
+
+    const int fd = openat(dirfd, name,
+                          O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    close(dirfd);
+    if (fd < 0) {
+        free(folder);
+        return NULL;
+    }
+
+    char *path = xasprintf("%s/%s", folder, name);
+    free(folder);
+
+    bool ok = true;
+    for (size_t i = 0; i < cmd->argc && ok; i++) {
+        const size_t n = strlen(cmd->argv[i]) + 1; /* include trailing NUL */
+        for (size_t done = 0; done < n;) {
+            const ssize_t w = write(fd, cmd->argv[i] + done, n - done);
+            if (w < 0 && errno == EINTR)
+                continue;
+            if (w <= 0) {
+                ok = false;
+                break;
+            }
+            done += (size_t)w;
+        }
+    }
+
+    if (close(fd) != 0 || !ok) {
+        unlink(path);
+        free(path);
+        return NULL;
+    }
+    return path;
+}
+
 static struct session *
 session_create(uint64_t id, const char *cwd, const char *conf_path,
                const char *term_env, const char *shell, bool login_shell,
                uint32_t scrollback_lines, char **argv, char **envp,
-               const struct session_size *size, const char **error)
+               const struct session_size *size,
+               const struct resume_command *resume_cmd, bool *resumed_out,
+               const char **error)
 {
+    if (resumed_out != NULL)
+        *resumed_out = false;
+
     struct config *conf = xmalloc(sizeof(*conf));
 
     /* As foot's windows load it; with what foot was told to use */
@@ -1363,20 +1477,57 @@ session_create(uint64_t id, const char *cwd, const char *conf_path,
     for (size_t i = 0; envp[i] != NULL; i++)
         s->window_there = s->window_there || strncmp(envp[i], "SHOE_REMOTE=", 12) == 0;
 
-    char **env = session_environment(id, envp);
+    /* Fresh per-session OSC 7577 token (never as root) */
+    char resume_token[RESUME_TOKEN_LEN + 1] = "";
+    if (conf->macos.program_resume && geteuid() != 0)
+        resume_token_generate(resume_token);
+
+    /* Optional one-shot program resume inside the user's interactive shell */
+    const char *effective_cwd = cwd;
+    char *resume_file = NULL;
+    if (resume_cmd != NULL && resume_cmd->argc > 0 && argc == 0 &&
+        conf->macos.program_resume && conf->macos.shell_integration &&
+        geteuid() != 0 && resume_cmd->uid == geteuid() &&
+        shell_integration_supported(conf->shell, envp))
+    {
+        bool dir_ok = true;
+        if (resume_cmd->cwd_explicit) {
+            dir_ok = is_directory(resume_cmd->cwd);
+            if (dir_ok)
+                effective_cwd = resume_cmd->cwd;
+        } else if (is_directory(resume_cmd->cwd)) {
+            effective_cwd = resume_cmd->cwd;
+        }
+
+        if (dir_ok)
+            resume_file = resume_write_file(id, resume_cmd);
+    }
+
+    char **env = session_environment(id, envp, resume_token, resume_file);
     s->term = headless_term_new(
-        conf, cwd[0] != '\0' ? cwd : "/", argc, argv,
+        conf, effective_cwd[0] != '\0' ? effective_cwd : "/", argc, argv,
         (const char *const *)env, true, &s->pty, &s->replies,
         &session_terminated, s);
     session_strv_free(env);
 
     if (s->term == NULL) {
+        if (resume_file != NULL)
+            unlink(resume_file);
+        free(resume_file);
+        resume_wipe(resume_token, sizeof(resume_token));
         *error = "failed to start";
         config_free(conf);
         free(conf);
         free(s);
         return NULL;
     }
+
+    if (resume_token[0] != '\0')
+        resume_set_token(s->term, resume_token);
+    resume_wipe(resume_token, sizeof(resume_token));
+    if (resume_file != NULL && resumed_out != NULL)
+        *resumed_out = true;
+    s->resume_file = resume_file;
 
     s->pid = s->term->slave;
 
@@ -4291,10 +4442,12 @@ state_save(void)
             continue;
         }
 
-        if (mkdir(folder, 0700) < 0 && errno != EEXIST) {
+        const int dirfd = open_state_dir(folder, true);
+        if (dirfd < 0) {
             LOG_ERRNO("%s: failed to create", folder);
             break;
         }
+        close(dirfd);
 
         /* Its shell's directory; else, what a program said it was in (OSC 7) */
         char cwd[PATH_MAX];
@@ -4303,6 +4456,10 @@ state_save(void)
 
         size_t len;
         char *snapshot = snapshot_create(s->term, &len);
+
+        struct resume_command rcmd = {0};
+        const bool has_resume = s->conf->macos.program_resume &&
+            resume_choose(s->term, &rcmd);
 
         /* A message's payload (without its header) */
         struct session_msg msg = {0};
@@ -4314,6 +4471,14 @@ state_save(void)
         session_msg_str(&msg, cwd);
         session_msg_str(&msg, s->term->window_title);
         session_msg_blob(&msg, snapshot, len);
+        session_msg_u8(&msg, has_resume ? 1 : 0);
+        if (has_resume) {
+            session_msg_u32(&msg, (uint32_t)rcmd.uid);
+            session_msg_u8(&msg, rcmd.cwd_explicit ? 1 : 0);
+            session_msg_str(&msg, rcmd.cwd);
+            session_msg_strv(&msg, (const char *const *)rcmd.argv);
+        }
+        resume_command_free(&rcmd);
         free(snapshot);
 
         char *path = state_path(s->id);
@@ -4337,10 +4502,15 @@ state_save(void)
 /* What a file says: false if it isn't one of ours (or more than 'data' has, for the state) */
 static bool
 state_parse(const uint8_t *data, size_t len, uint64_t *id, struct session_size *size,
-            char **cwd, char **title, const void **state, size_t *state_len)
+            char **cwd, char **title, const void **state, size_t *state_len,
+            struct resume_command *resume_out)
 {
+    if (resume_out != NULL)
+        *resume_out = (struct resume_command){0};
+
     struct session_reader r = {.p = data, .end = data + len, .ok = true};
-    if (session_read_u32(&r) != STATE_VERSION || !r.ok)
+    const uint32_t ver = session_read_u32(&r);
+    if (ver != STATE_VERSION || !r.ok)
         return false;
 
     *id = session_read_u64(&r);
@@ -4359,6 +4529,37 @@ state_parse(const uint8_t *data, size_t len, uint64_t *id, struct session_size *
             free(*cwd);
             free(*title);
             return false;
+        }
+
+        if (session_read_more(&r)) {
+            const uint8_t has_resume = session_read_u8(&r);
+            if (r.ok && has_resume == 1) {
+                const uint32_t uid = session_read_u32(&r);
+                const uint8_t cwd_explicit = session_read_u8(&r);
+                char *rcwd = session_read_str(&r);
+                char **rargv = session_read_strv(&r);
+                if (r.ok && resume_out != NULL && rargv != NULL && rargv[0] != NULL) {
+                    size_t argc = 0;
+                    while (rargv[argc] != NULL)
+                        argc++;
+                    struct resume_command candidate = {
+                        .argv = rargv,
+                        .argc = argc,
+                        .cwd = (rcwd != NULL && rcwd[0] != '\0') ? rcwd : NULL,
+                        .cwd_explicit = cwd_explicit != 0,
+                        .uid = (uid_t)uid,
+                    };
+                    if (candidate.cwd == NULL)
+                        free(rcwd);
+                    if (resume_command_valid(&candidate))
+                        *resume_out = candidate;
+                    else
+                        resume_command_free(&candidate);
+                } else {
+                    free(rcwd);
+                    session_strv_free(rargv);
+                }
+            }
         }
     }
     return true;
@@ -4396,7 +4597,7 @@ state_read(void)
         char *cwd = NULL, *title = NULL;
         char name[17];
         const bool parsed = data != NULL &&
-            state_parse(data, len, &id, &size, &cwd, &title, NULL, NULL);
+            state_parse(data, len, &id, &size, &cwd, &title, NULL, NULL, NULL);
         if (parsed &&
             snprintf(name, sizeof(name), "%016llx", (unsigned long long)id) == 16 &&
             strcmp(name, entry->d_name) == 0 && dormant_find(id) == NULL)
@@ -4428,14 +4629,25 @@ state_read(void)
  * starts has a terminal as new, below a line that says so.
  */
 static void
-state_restore(struct session *s, const void *state, size_t len)
+state_restore(struct session *s, const void *state, size_t len, const char *resumed_prog)
 {
-    static const char restored[] =
-        "\033[!p\033]104\033\\\033]110\033\\\033]111\033\\\033]112\033\\\033[0m"
-        "\r\n\033[2m[Restored: what ran here has ended]\033[22m\r\n";
+    static const char reset[] =
+        "\033[!p\033]104\033\\\033]110\033\\\033]111\033\\\033]112\033\\\033[0m";
 
     headless_term_feed(s->term, state, len);
-    headless_term_feed(s->term, restored, sizeof(restored) - 1);
+    headless_term_feed(s->term, reset, sizeof(reset) - 1);
+
+    if (resumed_prog != NULL && resumed_prog[0] != '\0') {
+        char *safe = resume_escape_display(resumed_prog);
+        char *banner = xasprintf("\r\n\033[2m[Restored: resuming %s]\033[22m\r\n", safe);
+        headless_term_feed(s->term, banner, strlen(banner));
+        free(banner);
+        free(safe);
+    } else {
+        static const char ended[] =
+            "\r\n\033[2m[Restored: what ran here has ended]\033[22m\r\n";
+        headless_term_feed(s->term, ended, sizeof(ended) - 1);
+    }
 
     /* (What worked, or waited for the user: not any more) */
     status_exited(s->term);
@@ -4504,6 +4716,7 @@ handle_create(struct client *c, struct session_reader *r)
         const void *state = NULL;
         size_t state_len = 0;
         struct session_size first = size;
+        struct resume_command resume_cmd = {0};
         if (kept != NULL) {
             char *path = state_path(id);
             size_t len = 0;
@@ -4514,7 +4727,7 @@ handle_create(struct client *c, struct session_reader *r)
             struct session_size kept_size;
             char *kept_cwd, *kept_title;
             if (file != NULL && state_parse(file, len, &kept_id, &kept_size, &kept_cwd,
-                                            &kept_title, &state, &state_len))
+                                            &kept_title, &state, &state_len, &resume_cmd))
             {
                 if (kept_size.cols > 0 && kept_size.rows > 0)
                     first = kept_size;
@@ -4525,14 +4738,17 @@ handle_create(struct client *c, struct session_reader *r)
         }
 
         const char *error = NULL;
+        bool resumed = false;
         struct session *s = session_create(
             id, cwd, conf_path, term_env, shell, login_shell, scrollback,
-            argv, envp, &first, &error);
+            argv, envp, &first, resume_cmd.argc > 0 ? &resume_cmd : NULL,
+            &resumed, &error);
 
         if (s != NULL && state != NULL)
-            state_restore(s, state, state_len);
+            state_restore(s, state, state_len, resumed ? resume_cmd.argv[0] : NULL);
         if (s != NULL && kept != NULL)
             dormant_forget(kept);
+        resume_command_free(&resume_cmd);
         free(file);
 
         if (s == NULL)

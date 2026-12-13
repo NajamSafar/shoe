@@ -30,7 +30,7 @@ Common options can be changed without editing the file manually via **Shoe › S
 - **Bell** (`Sound`, `Flash`, `Notification`, `Bounce in the Dock`)
 - **Notify When a Command Finishes** (`Never`, `5s`, `10s`, `30s`, `60s`)
 - **Option as Alt**, **Hide the Mouse Pointer While Typing**, **Ask Before Closing a Running Program**, **Animate Splits**, **Focus Follows the Mouse (Splits)**, **Tabs in the Titlebar (New Windows)**
-- **Shell Integration**, **Persistent Sessions**, **Remote Control**
+- **Shell Integration**, **Persistent Sessions**, **Program Resume**, **Remote Control**
 - **Quake Terminal** position and auto-hide
 
 ## Themes & Light/Dark appearance
@@ -66,6 +66,7 @@ All options below belong under the `[main]` section of `shoe.ini`.
 | `macos-focus-follows-mouse` | `yes`, `no` | `no` | Focuses splits automatically when moving the mouse pointer over them. |
 | `macos-titlebar-style` | `tabs`, `native` | `tabs` | Places tabs directly in the titlebar on macOS 26+ (`tabs`) or uses a separate native tab bar (`native`). Applies to new windows. |
 | `macos-sessions` | `yes`, `no` | `yes` | Runs new terminals inside persistent `shoed` sessions. Applies to new windows. |
+| `macos-program-resume` | `yes`, `no` | `yes` | Allows programs to report a resume command via OSC 7577 so they come back automatically inside your shell after a Mac restart. Applies to new windows. |
 | `macos-shell-integration` | `yes`, `no` | `yes` | Automatically injects Shoe's built-in shell integration for `zsh`, `bash`, and `fish`. Applies to new windows. |
 | `macos-remote-control` | `yes`, `no` | `yes` | Enables the `shoe @` control socket. Takes effect after restarting Shoe. |
 | `macos-pager` | Command string | *(default pager)* | Custom pager command used by **Show Scrollback in Pager** (<kbd>⌃⇧H</kbd>) and **Show Command Output in Pager** (<kbd>⌃⇧G</kbd>). |

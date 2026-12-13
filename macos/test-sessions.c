@@ -29,6 +29,7 @@
 #include "grid.h"
 #include "headless.h"
 #include "reaper.h"
+#include "resume.h"
 #include "snapshot.h"
 #include "status.h"
 #include "terminal.h"
@@ -1191,6 +1192,256 @@ test_scroll_damage(void)
     free_term(term);
 }
 
+static int64_t resume_fake_now = 1795543200;
+
+static int64_t
+resume_test_clock(void)
+{
+    return resume_fake_now;
+}
+
+static bool
+resume_test_anc_ac(pid_t ancestor, pid_t descendant)
+{
+    return ancestor == 100 && descendant == 300;
+}
+
+static bool
+resume_test_anc_chain(pid_t ancestor, pid_t descendant)
+{
+    return (ancestor == 100 && (descendant == 200 || descendant == 300)) ||
+           (ancestor == 200 && descendant == 300);
+}
+
+static void
+test_resume(void)
+{
+    char t1[RESUME_TOKEN_LEN + 1], t2[RESUME_TOKEN_LEN + 1];
+    tests++;
+    if (!resume_token_generate(t1) || !resume_token_generate(t2) ||
+        strlen(t1) != RESUME_TOKEN_LEN || strcmp(t1, t2) == 0)
+    {
+        fprintf(stderr, "FAIL: resume token generation\n");
+        failures++;
+    }
+
+    resume_test_set_clock(resume_test_clock);
+    resume_test_set_pid_check(false);
+    resume_fake_now = 1795543200;
+
+    struct terminal *term = new_term(80, 24);
+    resume_set_token(term, "dummy-token-replace-me");
+    struct resume_command cmd = {0};
+
+    /* Official OSC 7577 spec vector 1: Neovim */
+    static const char nvim[] =
+        "\033]7577;pid=74877:time=1795543200:"
+        "argv=bnZpbQ==,LVM=,L2hvbWUvdXNlci8ubG9jYWwvc3RhdGUvbnZpbS9zZXNzaW9ucy84ZjJjMWQudmlt:"
+        "mac=9dbb99bfb856749a87563839d7ce9062818d78cf25909db93f309e0cd3b1909b\033\\";
+    feed(term, nvim, strlen(nvim));
+    tests++;
+    if (!resume_choose(term, &cmd) || cmd.argc != 3 ||
+        strcmp(cmd.argv[0], "nvim") != 0 ||
+        strcmp(cmd.argv[1], "-S") != 0 ||
+        strcmp(cmd.argv[2], "/home/user/.local/state/nvim/sessions/8f2c1d.vim") != 0 ||
+        cmd.cwd != NULL || cmd.cwd_explicit)
+    {
+        fprintf(stderr, "FAIL: OSC 7577 nvim spec vector\n");
+        failures++;
+    }
+    resume_command_free(&cmd);
+
+    /* Ignored reports & RIS must not disturb existing record */
+    static const char *const ignored[] = {
+        "\033]7577;pid=74877:time=1795543200:argv=bnZpbQ==:"
+        "mac=0000000000000000000000000000000000000000000000000000000000000000\033\\",
+        "\033]7577;pid=74877:time=1795543200:argv=bnZpbQ==\033\\",
+        "\033]7577;mac=9dbb99bfb856749a87563839d7ce9062818d78cf25909db93f309e0cd3b1909b:"
+        "pid=74877:time=1795543200:argv=bnZpbQ==\033\\",
+        "\033]7577;?\033\\",
+        "\033c",
+    };
+    for (size_t i = 0; i < ALEN(ignored); i++)
+        feed(term, ignored[i], strlen(ignored[i]));
+    tests++;
+    if (!resume_choose(term, &cmd) || cmd.argc != 3 || strcmp(cmd.argv[0], "nvim") != 0) {
+        fprintf(stderr, "FAIL: OSC 7577 ignored report or RIS disturbed record\n");
+        failures++;
+    }
+    resume_command_free(&cmd);
+
+    /* Spec vector 1b: clear=1 */
+    static const char clear_nvim[] =
+        "\033]7577;pid=74877:time=1795543200:clear=1:"
+        "mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93\033\\";
+    feed(term, clear_nvim, strlen(clear_nvim));
+    tests++;
+    if (resume_choose(term, &cmd)) {
+        fprintf(stderr, "FAIL: OSC 7577 clear=1 did not clear record\n");
+        failures++;
+        resume_command_free(&cmd);
+    }
+
+    /* Spec vector 2: lazygit with explicit cwd */
+    static const char lazygit[] =
+        "\033]7577;pid=74877:time=1795543200:argv=bGF6eWdpdA==:"
+        "cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:"
+        "mac=35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1\033\\";
+    feed(term, lazygit, strlen(lazygit));
+    tests++;
+    if (!resume_choose(term, &cmd) || cmd.argc != 1 ||
+        strcmp(cmd.argv[0], "lazygit") != 0 ||
+        cmd.cwd == NULL || strcmp(cmd.cwd, "/home/user/src/project") != 0 ||
+        !cmd.cwd_explicit)
+    {
+        fprintf(stderr, "FAIL: OSC 7577 lazygit spec vector\n");
+        failures++;
+    }
+    resume_command_free(&cmd);
+
+    /* Rejected reports (valid mac & time) MUST remove pid's existing record */
+    static const char *const rejected_74877[] = {
+        "\033]7577;pid=74877:time=1795543200:argv=bnZpbQ==:clear=1:"
+        "mac=afc68c0284d983be987bfa60a6c721849753dfcdc926ac5660064fc4f1e167aa\033\\",
+        "\033]7577;pid=74877:time=1795543200:argv=bnZpbQ==:cwd=cHJvamVjdA==:"
+        "mac=5b2fc7bf10f029327a5b81421ab52ab2d6b9cc7e744d09100edb971becac4e17\033\\",
+        "\033]7577;pid=74877:time=1795543200:argv=bnZpbQ==:need=later:"
+        "mac=11e8578dae45909d493bbcba36849c5c0d3ba45008d08fa8511caa648ef1bd61\033\\",
+    };
+    for (size_t i = 0; i < ALEN(rejected_74877); i++) {
+        feed(term, lazygit, strlen(lazygit));
+        feed(term, rejected_74877[i], strlen(rejected_74877[i]));
+        tests++;
+        if (resume_choose(term, &cmd)) {
+            fprintf(stderr, "FAIL: OSC 7577 rejected report %zu kept record\n", i);
+            failures++;
+            resume_command_free(&cmd);
+        }
+    }
+
+    /* Spec vector 3: resume-wrap ssh devbox, then rejected relative argv "./run.sh" */
+    static const char wrap[] =
+        "\033]7577;pid=90412:time=1795543200:argv=cmVzdW1lLXdyYXA=,c3No,ZGV2Ym94:"
+        "mac=e76149d0ba54a83570ffab0583867dacdfa23928ba9d18604f0badea88b62b65\033\\";
+    feed(term, wrap, strlen(wrap));
+    tests++;
+    if (!resume_choose(term, &cmd) || cmd.argc != 3 || strcmp(cmd.argv[0], "resume-wrap") != 0) {
+        fprintf(stderr, "FAIL: OSC 7577 resume-wrap spec vector\n");
+        failures++;
+    }
+    resume_command_free(&cmd);
+
+    static const char rel_argv[] =
+        "\033]7577;pid=90412:time=1795543200:argv=Li9ydW4uc2g=:"
+        "mac=414cdd461ded9f88df7ef93df472e78f5cf120659fdd0ca976df40774f29ffc3\033\\";
+    feed(term, rel_argv, strlen(rel_argv));
+    tests++;
+    if (resume_choose(term, &cmd)) {
+        fprintf(stderr, "FAIL: OSC 7577 relative argv was not rejected\n");
+        failures++;
+        resume_command_free(&cmd);
+    }
+
+    /* Unknown key without need -> accepted */
+    static const char unknown_ok[] =
+        "\033]7577;pid=74877:time=1795543200:argv=bnZpbQ==:future=hello:"
+        "mac=64a79013c2fd74a4188b2066df21c019318041163a648e8f74ccbc8c854172c9\033\\";
+    feed(term, unknown_ok, strlen(unknown_ok));
+    tests++;
+    if (!resume_choose(term, &cmd) || cmd.argc != 1 || strcmp(cmd.argv[0], "nvim") != 0) {
+        fprintf(stderr, "FAIL: OSC 7577 unknown key without need rejected\n");
+        failures++;
+    }
+    resume_command_free(&cmd);
+
+    /* Interior empty argument preserved: ["cmd", "", "arg"] */
+    static const char empty_arg[] =
+        "\033]7577;pid=74877:time=1795543200:argv=Y21k,,YXJn:"
+        "mac=c59a10b3d4d278ae31d8e7753951b3c600074da3e7b499fdf1a899d875d1ee87\033\\";
+    feed(term, empty_arg, strlen(empty_arg));
+    tests++;
+    if (!resume_choose(term, &cmd) || cmd.argc != 3 ||
+        strcmp(cmd.argv[0], "cmd") != 0 || strcmp(cmd.argv[1], "") != 0 ||
+        strcmp(cmd.argv[2], "arg") != 0)
+    {
+        fprintf(stderr, "FAIL: OSC 7577 interior empty arg\n");
+        failures++;
+    }
+    resume_command_free(&cmd);
+
+    /* Out-of-window time ignored (even with valid MAC) */
+    resume_fake_now = 1795543200 + 120;
+    feed(term, clear_nvim, strlen(clear_nvim));
+    resume_fake_now = 1795543200;
+    tests++;
+    if (!resume_choose(term, &cmd) || strcmp(cmd.argv[0], "cmd") != 0) {
+        fprintf(stderr, "FAIL: OSC 7577 out-of-window time was not ignored\n");
+        failures++;
+    }
+    resume_command_free(&cmd);
+
+    free_term(term);
+
+    /* M1: transitive ancestor selection (A ancestor of C, B unrelated; serials A < B < C -> B wins) */
+    static const char procA[] =
+        "\033]7577;pid=100:time=1795543200:argv=cHJvY0E=:"
+        "mac=57e56d7803ff1b1ced39b0b884231cb9c60cd23c0dd141982ba8a7940ffe3de1\033\\";
+    static const char procB[] =
+        "\033]7577;pid=200:time=1795543200:argv=cHJvY0I=:"
+        "mac=22592c9b5bd976090eb1e1cd3cc83d1345ab1e50f0b3e9ea42aff8f956243f56\033\\";
+    static const char procC[] =
+        "\033]7577;pid=300:time=1795543200:argv=cHJvY0M=:"
+        "mac=fe266761cc75b733f0042f4ace4cf62ef6104c4e304c68a0405b84a26a139209\033\\";
+
+    term = new_term(80, 24);
+    resume_set_token(term, "dummy-token-replace-me");
+    resume_test_set_ancestor_fn(resume_test_anc_ac);
+    feed(term, procA, strlen(procA));
+    feed(term, procB, strlen(procB));
+    feed(term, procC, strlen(procC));
+    tests++;
+    if (!resume_choose(term, &cmd) || strcmp(cmd.argv[0], "procB") != 0) {
+        fprintf(stderr, "FAIL: OSC 7577 transitive ancestor selection picked %s instead of procB\n",
+                cmd.argv != NULL ? cmd.argv[0] : "(none)");
+        failures++;
+    }
+    resume_command_free(&cmd);
+
+    /* Ancestor chain A -> B -> C: A must win */
+    resume_test_set_ancestor_fn(resume_test_anc_chain);
+    tests++;
+    if (!resume_choose(term, &cmd) || strcmp(cmd.argv[0], "procA") != 0) {
+        fprintf(stderr, "FAIL: OSC 7577 ancestor chain picked %s instead of procA\n",
+                cmd.argv != NULL ? cmd.argv[0] : "(none)");
+        failures++;
+    }
+    resume_command_free(&cmd);
+    resume_test_set_ancestor_fn(NULL);
+    free_term(term);
+
+    /* L2: resume_command_valid() rejects dangerous/malformed restored commands */
+    char *bad_flag[] = {"-v", NULL};
+    char *bad_rel[] = {"./run.sh", NULL};
+    char *bad_ctrl[] = {"nvim", "foo\nbar", NULL};
+    char *good_cmd[] = {"nvim", "--", "-file", NULL};
+    struct resume_command c_flag = {.argv = bad_flag, .argc = 1};
+    struct resume_command c_rel = {.argv = bad_rel, .argc = 1};
+    struct resume_command c_ctrl = {.argv = bad_ctrl, .argc = 2};
+    struct resume_command c_relcwd = {.argv = good_cmd, .argc = 3, .cwd = "relative/path"};
+    struct resume_command c_good = {.argv = good_cmd, .argc = 3, .cwd = "/tmp"};
+    tests++;
+    if (resume_command_valid(&c_flag) || resume_command_valid(&c_rel) ||
+        resume_command_valid(&c_ctrl) || resume_command_valid(&c_relcwd) ||
+        !resume_command_valid(&c_good))
+    {
+        fprintf(stderr, "FAIL: resume_command_valid() check\n");
+        failures++;
+    }
+
+    resume_test_set_clock(NULL);
+    resume_test_set_pid_check(true);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1389,6 +1640,7 @@ main(int argc, char *argv[])
          "\033[?7l\033[1;999H\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd\r\n\033[999G\xe6\x97\xa5\033[?7h\r\nend");
 
     test_scroll_damage();
+    test_resume();
 
     fuzz(0, argc == 2 ? atoi(argv[1]) : 2000);
 

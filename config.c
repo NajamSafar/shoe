@@ -1290,6 +1290,9 @@ parse_section_main(struct context *ctx)
     else if (streq(key, "macos-sessions"))
         return value_to_bool(ctx, &conf->macos.sessions);
 
+    else if (streq(key, "macos-program-resume"))
+        return value_to_bool(ctx, &conf->macos.program_resume);
+
     else if (streq(key, "macos-shell-integration"))
         return value_to_bool(ctx, &conf->macos.shell_integration);
 
@@ -3835,6 +3838,7 @@ config_load(struct config *conf, const char *conf_path,
             .confirm_close = true,
             .split_animations = true,
             .sessions = true,
+            .program_resume = true,
             .shell_integration = true,
             .notify_on_command_finish = -1.,
             .remote_control = true,

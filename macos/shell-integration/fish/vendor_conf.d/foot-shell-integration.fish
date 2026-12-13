@@ -40,3 +40,21 @@ if status is-interactive; and string match -rq '^[1-3]\.' -- $version
 
     __foot_report_pwd
 end
+
+# Program Resume (OSC 7577): run a restored command once at first prompt
+if status is-interactive; and set -q SHOE_RESUME_FILE
+    function __foot_resume --on-event fish_prompt
+        functions -e __foot_resume
+        set -l rf $SHOE_RESUME_FILE
+        set -e -g SHOE_RESUME_FILE
+        if test -r "$rf" -a -O "$rf"
+            set -l args (string split0 < "$rf")
+            command rm -f -- "$rf"
+            if test (count $args) -gt 0
+                printf '\e]133;C\a'
+                command $args
+                printf '\e]133;D;%s\a' $status
+            end
+        end
+    end
+end

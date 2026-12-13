@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "base64.h"
+#include "resume.h"
 #include "terminal.h"
 #include "xmalloc.h"
 
@@ -563,6 +564,7 @@ void
 wayl_prompt(struct terminal *term)
 {
     status_exited(term);
+    resume_prune(term);
 }
 
 void

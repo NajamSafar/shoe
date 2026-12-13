@@ -275,6 +275,9 @@ struct config {
         /* Terminals are persistent sessions (footd, macos/session.h) */
         bool sessions;
 
+        /* Programs can resume after a restart (OSC 7577, macos/resume.h) */
+        bool program_resume;
+
         /* zsh, bash and fish read foot's integration (macos/shell-integration.h) */
         bool shell_integration;
 

@@ -160,7 +160,10 @@ sessions on this Mac end with it, but not what they showed: `shoed`
 writes each one's state to a folder next to its socket when it's told to
 quit (`state_save()`), the next one lists them as kept, and the window
 that would attach creates the session again with it (`state_restore()`;
-`meson test shoed`, `macos/smoke-test.py build/macos restart`).
+programs that report via OSC 7577 / `macos/resume.c` with their
+per-session `OSC7577_TOKEN` are resumed inside the restored shell via
+shell integration; `meson test sessions`, `meson test shoed`,
+`macos/smoke-test.py build/macos restart`).
 Passwords: `shoed` runs ssh with itself as `SSH_ASKPASS`
 (`macos/footd-askpass.c`), and asks Shoe (ASK/ANSWER), which asks in a
 window (`macos/login.m`, the Keychain). Ports: a machine's port is

@@ -14,6 +14,7 @@
 #define LOG_MODULE "shell-integration"
 #define LOG_ENABLE_DBG 0
 #include "log.h"
+#include "tokenize.h"
 #include "util.h"
 #include "xmalloc.h"
 
@@ -201,6 +202,63 @@ is_system_bash(const char *shell, char *const *env)
     }
 }
 #endif
+
+bool
+shell_integration_supported(const char *shell, char *const *env)
+{
+    if (shell == NULL || shell[0] == '\0')
+        return false;
+
+    /* tokenize_cmdline() may modify its input on escaped quotes */
+    char *copy = xstrdup(shell);
+    char **args = NULL;
+    bool ok = tokenize_cmdline(copy, &args) && args != NULL && args[0] != NULL;
+    free(copy);
+    if (!ok) {
+        if (args != NULL) {
+            for (size_t i = 0; args[i] != NULL; i++)
+                free(args[i]);
+            free(args);
+        }
+        return false;
+    }
+
+    const char *prog = args[0];
+    const char *name = strrchr(prog, '/');
+    name = name != NULL ? name + 1 : prog;
+
+    bool supported = false;
+    if (streq(name, "zsh")) {
+        supported = true;
+        for (size_t i = 1; args[i] != NULL; i++) {
+            if (streq(args[i], "-f") || streq(args[i], "--no-rcs")) {
+                supported = false;
+                break;
+            }
+        }
+    } else if (streq(name, "fish")) {
+        supported = true;
+    } else if (streq(name, "bash")) {
+        supported = true;
+        for (size_t i = 1; args[i] != NULL; i++) {
+            if (!streq(args[i], "-l") && !streq(args[i], "--login") && !streq(args[i], "-i")) {
+                supported = false;
+                break;
+            }
+        }
+#if defined(__APPLE__)
+        if (supported)
+            supported = !is_system_bash(prog, env);
+#else
+        (void)env;
+#endif
+    }
+
+    for (size_t i = 0; args[i] != NULL; i++)
+        free(args[i]);
+    free(args);
+    return supported;
+}
 
 size_t
 shell_integration_apply(

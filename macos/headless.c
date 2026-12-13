@@ -36,6 +36,7 @@
 #include "key-binding.h"
 #include "notify.h"
 #include "render.h"
+#include "resume.h"
 #include "search.h"
 #include "selection.h"
 #include "status.h"
@@ -322,6 +323,7 @@ void
 wayl_win_destroy(struct wl_window *win)
 {
     status_free(win->status);
+    resume_free(win->resume);
     free(win);
 }
 

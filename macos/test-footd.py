@@ -10,6 +10,7 @@
 #
 # Usage: test-footd.py <footd>
 
+import base64
 import hashlib
 import os
 import select
@@ -206,10 +207,10 @@ class Window:
         self.ours.close()
 
 
-def create(client, id, token, argv, cols=80, rows=24, cwd='/', host=None, started=True):
+def create(client, id, token, argv, cols=80, rows=24, cwd='/', host=None, started=True, shell='/bin/sh'):
     win = Window()
     payload = (u64(id) + u64(token) + size(cols, rows) + string(cwd) +
-               string(CONFIG) + string('xterm-256color') + string('/bin/sh') + u8(0) +
+               string(CONFIG) + string('xterm-256color') + string(shell) + u8(0) +
                u32(1000) + strv(argv) + strv([f'{k}={v}' for k, v in ENV.items()]))
     if host is not None:
         payload += string(host)
@@ -1538,6 +1539,215 @@ def test_restart(footd, tmp):
             proc.wait()
 
 
+def test_program_resume(footd, tmp):
+    """OSC 7577: a program reports its resume command, survives a shoed restart, and resumes inside the shell"""
+    shells = []
+    for cand in ('zsh', 'bash', 'fish'):
+        found = shutil.which(cand)
+        if found is None:
+            continue
+        # On macOS, /bin/bash (3.2) has no shell integration
+        if sys.platform == 'darwin' and cand == 'bash' and os.path.realpath(found) == '/bin/bash':
+            continue
+        shells.append((cand, found))
+    if not shells:
+        return
+
+    shell_name, shell = shells[0]
+
+    path = os.path.join(tmp, 'pr.sock')
+    home = os.path.join(tmp, 'pr-home')
+    work = os.path.realpath(os.path.join(tmp, 'pr-work'))
+    os.mkdir(home)
+    os.mkdir(work)
+
+    # User startup hook (simulates direnv/mise) must run BEFORE the resumed command
+    with open(os.path.join(home, '.zshrc'), 'w') as f:
+        f.write('_test_user_hook() { export USER_HOOK_RAN=yes; }\n'
+                'precmd_functions+=(_test_user_hook)\n')
+    with open(os.path.join(home, '.bashrc'), 'w') as f:
+        f.write('_test_user_hook() { export USER_HOOK_RAN=yes; }\n'
+                'PROMPT_COMMAND=_test_user_hook\n')
+    os.makedirs(os.path.join(home, '.config', 'fish'), exist_ok=True)
+    with open(os.path.join(home, '.config', 'fish', 'config.fish'), 'w') as f:
+        f.write('set -gx USER_HOOK_RAN yes\n')
+
+    # Marker written by the resumed program to prove exact argv, cwd, and env hygiene
+    marker = os.path.join(tmp, 'resumed.txt')
+    helper = os.path.join(tmp, 'resume-helper')
+    with open(helper, 'w') as f:
+        f.write(
+            f'#!{sys.executable}\n'
+            'import json, os, sys\n'
+            f'with open({marker!r}, "w") as out:\n'
+            '    json.dump({\n'
+            '        "argv": sys.argv[1:],\n'
+            '        "cwd": os.path.realpath(os.getcwd()),\n'
+            '        "has_resume_file": "SHOE_RESUME_FILE" in os.environ,\n'
+            '        "token": os.environ.get("OSC7577_TOKEN", ""),\n'
+            '        "user_hook": os.environ.get("USER_HOOK_RAN", ""),\n'
+            '    }, out)\n'
+            'print("RESUMED_OK", flush=True)\n'
+        )
+    os.chmod(helper, 0o755)
+
+    reporter = os.path.join(tmp, 'resume-reporter')
+    with open(reporter, 'w') as f:
+        f.write(
+            f'#!{sys.executable}\n'
+            'import base64, hashlib, os, subprocess, sys, time\n'
+            'mode = sys.argv[1]\n'
+            'tok = os.environ.get("OSC7577_TOKEN", "")\n'
+            'assert len(tok) == 43, f"bad token len: {len(tok)}"\n'
+            'def b64(s): return base64.b64encode(s.encode()).decode()\n'
+            'def send(body, mac_override=None):\n'
+            '    mac = mac_override or hashlib.sha256(f"{body}:{tok}".encode()).hexdigest()\n'
+            '    sys.stdout.write(f"\\033]7577;{body}:mac={mac}\\033\\\\")\n'
+            '    sys.stdout.flush()\n'
+            't = int(time.time())\n'
+            'pid = os.getpid()\n'
+            'argv = ",".join(b64(a) for a in sys.argv[3:])\n'
+            'cwd = b64(sys.argv[2])\n'
+            'if mode == "valid":\n'
+            '    send(f"pid={pid}:time={t}:argv={argv}:cwd={cwd}")\n'
+            'elif mode == "forged":\n'
+            '    send(f"pid={pid}:time={t}:argv={argv}:cwd={cwd}", "0" * 64)\n'
+            'elif mode == "cleared":\n'
+            '    send(f"pid={pid}:time={t}:argv={argv}:cwd={cwd}")\n'
+            '    send(f"pid={pid}:time={t}:clear=1")\n'
+            'elif mode == "foreign-pid":\n'
+            '    foreign = int(sys.argv[3])\n'
+            '    argv = ",".join(b64(a) for a in sys.argv[4:])\n'
+            '    send(f"pid={foreign}:time={t}:argv={argv}:cwd={cwd}")\n'
+            'elif mode == "dead-child":\n'
+            '    # Parent reports itself, then spawns a child that reports and exits without clear=1\n'
+            '    send(f"pid={pid}:time={t}:argv={argv}:cwd={cwd}")\n'
+            '    child_argv = ",".join(b64(a) for a in [sys.argv[3], "DEAD_CHILD"])\n'
+            '    child_code = (\n'
+            '        "import hashlib, os, sys; "\n'
+            '        "tok = os.environ[\'OSC7577_TOKEN\']; "\n'
+            '        "body = f\'pid={os.getpid()}:time={sys.argv[2]}:argv={sys.argv[1]}:cwd={sys.argv[3]}\'; "\n'
+            '        "mac = hashlib.sha256(f\'{body}:{tok}\'.encode()).hexdigest(); "\n'
+            '        "sys.stdout.write(f\'\\\\033]7577;{body}:mac={mac}\\\\033\\\\\\\\\'); "\n'
+            '        "sys.stdout.flush()"\n'
+            '    )\n'
+            '    subprocess.run([sys.executable, "-c", child_code, child_argv, str(t), cwd], check=True)\n'
+            'print(f"READY:{tok}", flush=True)\n'
+            'time.sleep(100)\n'
+        )
+    os.chmod(reporter, 0o755)
+
+    env = dict(os.environ, HOME=home, ZDOTDIR=home, XDG_CONFIG_HOME=os.path.join(home, '.config'))
+
+    def start():
+        proc = subprocess.Popen(
+            [footd, f'--socket={path}', '--log-to-stderr', '--log-level=warning'], env=env)
+        deadline = time.time() + TIMEOUT
+        while True:
+            try:
+                client = Client(path)
+                client.hello()
+                return proc, client
+            except (OSError, Failure):
+                if time.time() > deadline or proc.poll() is not None:
+                    proc.kill()
+                    proc.wait()
+                    raise Failure('program_resume: footd did not start')
+                time.sleep(.05)
+
+    def stop(proc, client):
+        proc.send_signal(signal.SIGTERM)
+        if proc.wait(timeout=TIMEOUT) != 0:
+            raise Failure(f'program_resume: footd exited with {proc.returncode}')
+        client.close()
+
+    global ENV
+    saved_env = ENV
+    ENV = dict(ENV, HOME=home, ZDOTDIR=home, XDG_CONFIG_HOME=os.path.join(home, '.config'))
+    proc, c = start()
+    try:
+        import json
+
+        w1, _ = create(c, 1, 101, [reporter, 'valid', work, helper, '', '$(echo PWNED)', 'a; b'],
+                       cwd=home, shell=shell)
+        out1 = w1.read_until(b'READY:')
+        out1 += w1.read_until(b'\n')
+        old_tok = out1.split(b'READY:', 1)[1].strip().decode()
+
+        w2, _ = create(c, 2, 102, [reporter, 'forged', work, helper, 'forged'], cwd=home, shell=shell)
+        w2.read_until(b'READY:')
+
+        w3, _ = create(c, 3, 103, [reporter, 'cleared', work, helper, 'cleared'], cwd=home, shell=shell)
+        w3.read_until(b'READY:')
+
+        # H1a: reporting a foreign PID owned by the same user (this test process) must be rejected
+        w4, _ = create(c, 4, 104, [reporter, 'foreign-pid', work, str(os.getpid()), helper, 'foreign'],
+                       cwd=home, shell=shell)
+        w4.read_until(b'READY:')
+
+        # H2: live parent must win over a child that exited without clear=1
+        w5, _ = create(c, 5, 105, [reporter, 'dead-child', work, helper, 'LIVE_PARENT'],
+                       cwd=home, shell=shell)
+        w5.read_until(b'READY:')
+
+        stop(proc, c)
+
+        # Restart footd and restore sessions as interactive shells
+        proc, c = start()
+        # M3: tokenized shell string with flag (e.g. "/bin/zsh -i" or "/usr/bin/bash -i")
+        shell_with_arg = f'{shell} -i'
+        r1, _ = create(c, 1, 201, [], cwd=home, shell=shell_with_arg)
+        data1 = r1.read_until(b'RESUMED_OK')
+        if b'[Restored: resuming ' not in data1:
+            raise Failure(f'program_resume: missing resuming banner in {data1!r}')
+
+        with open(marker) as f:
+            got = json.load(f)
+        if got['argv'] != ['', '$(echo PWNED)', 'a; b']:
+            raise Failure(f'program_resume: argv mismatch: {got["argv"]!r}')
+        if got['cwd'] != work:
+            raise Failure(f'program_resume: cwd mismatch: {got["cwd"]!r} != {work!r}')
+        if got['has_resume_file']:
+            raise Failure('program_resume: SHOE_RESUME_FILE leaked into resumed command')
+        if len(got['token']) != 43 or got['token'] == old_tok:
+            raise Failure('program_resume: resumed session did not get a fresh OSC7577_TOKEN')
+        if got['user_hook'] != 'yes':
+            raise Failure(f'program_resume: user hook did not run before resume ({shell_name}): {got!r}')
+
+        # Forged MAC, cleared, and foreign-PID sessions must NOT resume
+        os.unlink(marker)
+        r2, _ = create(c, 2, 202, [], cwd=home, shell=shell)
+        data2 = r2.read_until(b'[Restored: what ran here has ended]')
+        r3, _ = create(c, 3, 203, [], cwd=home, shell=shell)
+        data3 = r3.read_until(b'[Restored: what ran here has ended]')
+        r4, _ = create(c, 4, 204, [], cwd=home, shell=shell)
+        data4 = r4.read_until(b'[Restored: what ran here has ended]')
+        if b'resuming' in data2 or b'resuming' in data3 or b'resuming' in data4 or os.path.exists(marker):
+            raise Failure('program_resume: forged, cleared, or foreign-PID session resumed unexpectedly')
+
+        # H2: session 5 must resume LIVE_PARENT, not DEAD_CHILD
+        r5, _ = create(c, 5, 205, [], cwd=home, shell=shell)
+        r5.read_until(b'RESUMED_OK')
+        with open(marker) as f:
+            got5 = json.load(f)
+        if got5['argv'] != ['LIVE_PARENT']:
+            raise Failure(f'program_resume: dead child overrode live parent: {got5["argv"]!r}')
+
+        # M4: no orphaned resume-* files remain in state folder
+        state_dir = f'{path}.state'
+        if os.path.isdir(state_dir):
+            leftovers = [n for n in os.listdir(state_dir) if n.startswith('resume-')]
+            if leftovers:
+                raise Failure(f'program_resume: orphaned resume files: {leftovers!r}')
+
+        c.send(KILL, u64(0) + u64(0))
+    finally:
+        ENV = saved_env
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
 def test_upload(footd, tmp):
     """A file for another machine: written there in pieces, under its name"""
     path = os.path.join(tmp, 'ul.sock')
@@ -2208,6 +2418,7 @@ def main():
         test_remote(footd, tmp)
         test_kept(footd, tmp)
         test_restart(footd, tmp)
+        test_program_resume(footd, tmp)
         test_upload(footd, tmp)
         test_ports(footd, tmp)
 

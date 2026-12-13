@@ -20,6 +20,7 @@
 #include "ime.h"
 #include "input.h"
 #include "render.h"
+#include "resume.h"
 #include "session.h"
 #include "shm.h"
 #include "status.h"
@@ -798,6 +799,8 @@ wayl_win_destroy(struct wl_window *win)
     free(win->fixed_title);
     status_free(win->status);
     win->status = NULL;
+    resume_free(win->resume);
+    win->resume = NULL;
     status_view_update();
 
     if (win->view != NULL)

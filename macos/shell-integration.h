@@ -39,6 +39,9 @@ struct shell_integration_var {
  */
 void shell_integration_prepare(bool enabled);
 
+/* True if Shoe's shell integration handles this shell (zsh, bash, fish). */
+bool shell_integration_supported(const char *shell, char *const *env);
+
 /*
  * In the child (slave_spawn()), with what it's about to execute: the
  * variables to add to its environment (their number), if it's a shell

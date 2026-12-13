@@ -602,6 +602,8 @@ submenu(NSMenu *menu, NSString *title)
                        section:@"main" key:@"macos-shell-integration"]];
     [menu addItem:[self toggle:@"Persistent Sessions (New Windows)" on:conf->macos.sessions
                        section:@"main" key:@"macos-sessions"]];
+    [menu addItem:[self toggle:@"Program Resume (New Windows)" on:conf->macos.program_resume
+                       section:@"main" key:@"macos-program-resume"]];
     [menu addItem:[self toggle:@"Remote Control (After a Restart)" on:conf->macos.remote_control
                        section:@"main" key:@"macos-remote-control"]];
 

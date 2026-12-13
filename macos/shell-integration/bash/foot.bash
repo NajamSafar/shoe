@@ -78,6 +78,32 @@ if [[ $- == *i* && -t 1 && -z ${_foot_integration-} ]]; then
         builtin return "$ret"
     }
 
+    # Program Resume (OSC 7577): run once after user PROMPT_COMMAND hooks
+    # (direnv, mise, etc.) and before OSC 133;A marks the first prompt
+    _foot_resume() {
+        builtin local ret=$?
+        if [[ -n ${SHOE_RESUME_FILE-} ]]; then
+            builtin local _foot_rf=$SHOE_RESUME_FILE
+            builtin unset SHOE_RESUME_FILE
+            if [[ -r $_foot_rf && -O $_foot_rf ]]; then
+                builtin local -a _foot_args
+                _foot_args=()
+                builtin local _foot_arg
+                while IFS= builtin read -r -d '' _foot_arg; do
+                    _foot_args+=("$_foot_arg")
+                done < "$_foot_rf"
+                builtin command rm -f -- "$_foot_rf"
+                if (( ${#_foot_args[@]} > 0 )); then
+                    builtin printf '\e]133;C\a'
+                    builtin command -- "${_foot_args[@]}"
+                    ret=$?
+                    builtin printf '\e]133;D;%s\a' "$ret"
+                fi
+            fi
+        fi
+        builtin return "$ret"
+    }
+
     # Last in PROMPT_COMMAND, as the others may set the prompt. The
     # start of the prompt: in the prompt itself, so that it's there
     # again when bash redraws it
@@ -88,11 +114,11 @@ if [[ $- == *i* && -t 1 && -z ${_foot_integration-} ]]; then
     }
 
     if [[ $(builtin declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
-        PROMPT_COMMAND=(_foot_prompt "${PROMPT_COMMAND[@]}" _foot_prompt_mark)
+        PROMPT_COMMAND=(_foot_prompt "${PROMPT_COMMAND[@]}" _foot_resume _foot_prompt_mark)
     else
         # (On lines of their own: after one that ends with ";", another
         # ";" would be a syntax error, at every prompt)
-        PROMPT_COMMAND=_foot_prompt${PROMPT_COMMAND:+$'\n'$PROMPT_COMMAND}$'\n'_foot_prompt_mark
+        PROMPT_COMMAND=_foot_prompt${PROMPT_COMMAND:+$'\n'$PROMPT_COMMAND}$'\n'_foot_resume$'\n'_foot_prompt_mark
     fi
 
     # The start of a command's output: bash 4.4's PS0. The subscript is
