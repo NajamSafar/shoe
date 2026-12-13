@@ -16,12 +16,12 @@ Most Mac terminals either burn memory while idle or kill every running process t
 
 **Shoe builds everything `tmux` does directly into a fast, native Mac app:**
 
-- **Persistent local sessions (`shoed`):** Quit Shoe (`⌘Q`), crash, or install an update, and your windows, tabs, splits, scrollback, and running programs stay alive and reattach seamlessly. After a Mac restart, your layout and scrollback come back with fresh shells in each directory.
+- **Persistent local sessions (`shoed`):** Quit Shoe (`⌘Q`), crash, or install an update, and your windows, tabs, splits, scrollback, and running programs stay alive and reattach seamlessly. After a Mac restart, your layout and scrollback come back with fresh shells in each directory, and programs supporting **OSC 7577** resume automatically.
 - **Persistent SSH sessions:** Open windows, tabs, or splits on any Linux server or remote Mac (`⇧⌘K`). Sessions survive sleep, Wi-Fi switches, and Mac restarts. Shoe auto-installs a single static `shoed` binary into `~/.local/bin` (no sudo) and reconnects automatically.
 - **Zero-config port forwarding:** `⌘`-click any `localhost` URL on a remote server to open it in your Mac's browser, or pick any listening TCP port (databases, dev servers) via **Shell › Open Port of**. Traffic is paced so downloads never stall typing.
 - **Drag-and-drop file upload over SSH:** Drop a file or paste a screenshot into a remote window; Shoe uploads it to the server and pastes the remote path right into your shell or coding agent.
 - **Native macOS craft:** Built directly on AppKit, Core Animation (`IOSurface` zero-copy), CoreText, `kqueue`, and `CADisplayLink`. Titlebar tabs, animated splits, **Undo Close (`⌘Z`)**, system-wide drop-down **Quake terminal (`⌥\``)**, 80+ bundled themes, light/dark sync, VoiceOver, and Secure Keyboard Entry.
-- **Built for scripts & coding agents (`shoe @`):** Control windows, splits, text, keys, and JSON event streams from any shell, locally and over SSH. Report progress and blocked states via **OSC 7501**, **OSC 9;4**, or `shoe @ status` with tab badges, Dock counts, `⇧⌘U` jump-to-waiting, and notifications even when Shoe is quit. One-click agent skill setup for **Claude Code, Codex, opencode, and Pi** (**Shoe › Set Up Shoe for Agents…**).
+- **Built for scripts & coding agents (`shoe @`):** Control windows, splits, text, keys, and JSON event streams from any shell, locally and over SSH. Report progress and blocked states via **OSC 7501**, **OSC 9;4**, or `shoe @ status` with tab badges, a quiet titlebar switcher button, Dock counts, `⌘P` fuzzy terminal switching, `⇧⌘U` jump-to-waiting, and notifications even when Shoe is quit. One-click agent skill setup for **Claude Code, Codex, opencode, and Pi** (**Shoe › Set Up Shoe for Agents…**).
 
 ## Install
 
@@ -83,6 +83,7 @@ Run **Shoe › Set Up Shoe for Agents…** (or `shoe @ skill --install` on a ser
 | `⌥⌘` + Arrow | Focus split in direction |
 | `⇧⌘↩` | Zoom focused split and back |
 | `⌘Z` | Undo Close (reopen closed pane still running) |
+| `⌘P` | Switch Terminal (fuzzy switcher across windows, tabs, splits, and remotes) |
 | `⇧⌘P` | Command Palette (commands, themes, settings, servers) |
 | `⇧⌘K` | SSH Connections & forwarded ports |
 | `⇧⌘U` | Jump to next waiting or finished terminal |

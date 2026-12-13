@@ -15,7 +15,7 @@ Your shells run inside `shoed`, so they keep going when you quit the app, instal
 
 **Remote servers feel local.** Open native tabs and splits on any Linux server or remote Mac via [SSH Remotes](ssh.md) (<kbd>⇧⌘K</kbd>). Shoe auto-installs a single static `shoed` binary into `~/.local/bin` with no `sudo`, reconnects across sleep and Wi-Fi switches, forwards `localhost` ports on <kbd>⌘</kbd>-click, and uploads dragged files or pasted screenshots straight to the server. See [Port Forwarding & File Upload](ports-and-files.md).
 
-**Programs can tell you how they're doing.** With [Program Status](status.md) (`OSC 7501`, `OSC 9;4`, or `shoe @ status`), long-running builds and coding agents report whether they are working, waiting for input, done, or failed. Shoe shows it in the tab, counts waiting terminals in the Dock, jumps straight to them with <kbd>⇧⌘U</kbd>, and delivers notifications even while Shoe is quit.
+**Programs can tell you how they're doing.** With [Program Status](status.md) (`OSC 7501`, `OSC 9;4`, or `shoe @ status`), long-running builds and coding agents report whether they are working, waiting for input, done, or failed. Shoe shows it in the tab and titlebar switcher button, counts waiting terminals in the Dock, lets you fuzzy-switch across every open terminal with <kbd>⌘P</kbd> or jump to the next waiting one with <kbd>⇧⌘U</kbd>, and delivers notifications even while Shoe is quit.
 
 **Everything can be scripted.** The [`shoe @` CLI](cli.md) opens splits and tabs, waits for exit codes, reads scrollback, sends keys, runs any menu action, and streams JSON events, locally and over SSH. Shoe also ships a one-click skill installer for Claude Code, Codex, opencode, and Pi. See [Coding Agents](agents.md).
 
