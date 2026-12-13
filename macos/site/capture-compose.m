@@ -206,13 +206,17 @@ render_frame(CGContextRef ctx, CGColorSpaceRef cs, CGImageRef img,
         const double baseX = (WIDTH - baseW) * 0.5;
         const double baseY = 148.0 + (maxH - baseH) * 0.5;
 
-        /* Apply camera zoom around (focusX, focusY) in normalized window coords (0..1, top-down) */
+        /* Smooth C1-continuous camera zoom/pan around (focusX, focusY).
+         * At zoom == 1.0, panWeight == 0 so drawRect equals (baseX, baseY, baseW, baseH)
+         * identically for every focus point, eliminating any discontinuity on arrival. */
         const double w = baseW * zoom;
         const double h = baseH * zoom;
-        const double anchorWinX = baseX + baseW * focusX;
-        const double anchorWinY = baseY + baseH * (1.0 - focusY);
-        const double targetX = lerp(anchorWinX, WIDTH * 0.5, (zoom - 1.0) > 0.01 ? 0.65 : 0.0);
-        const double targetY = lerp(anchorWinY, HEIGHT * 0.55, (zoom - 1.0) > 0.01 ? 0.65 : 0.0);
+        const double anchorX = baseX + baseW * focusX;
+        const double anchorY = baseY + baseH * (1.0 - focusY);
+        const double panLin = fmin(1.0, fmax(0.0, (zoom - 1.0) / 0.12));
+        const double panSmooth = panLin * panLin * (3.0 - 2.0 * panLin);
+        const double targetX = lerp(anchorX, WIDTH * 0.5, 0.45 * panSmooth);
+        const double targetY = lerp(anchorY, HEIGHT * 0.55, 0.45 * panSmooth);
         const double drawX = targetX - w * focusX;
         const double drawY = targetY - h * (1.0 - focusY);
         const CGRect drawRect = CGRectMake(drawX, drawY, w, h);
@@ -308,8 +312,12 @@ main(int argc, const char **argv)
             CGImageRef img = load_png(seg[@"image"], cache);
             double z0 = seg[@"zoom0"] ? [seg[@"zoom0"] doubleValue] : 1.0;
             double z1 = seg[@"zoom1"] ? [seg[@"zoom1"] doubleValue] : z0;
-            double fx = seg[@"focusX"] ? [seg[@"focusX"] doubleValue] : 0.5;
-            double fy = seg[@"focusY"] ? [seg[@"focusY"] doubleValue] : 0.5;
+            double fx0 = seg[@"focusX0"] ? [seg[@"focusX0"] doubleValue]
+                       : (seg[@"focusX"] ? [seg[@"focusX"] doubleValue] : 0.5);
+            double fx1 = seg[@"focusX1"] ? [seg[@"focusX1"] doubleValue] : fx0;
+            double fy0 = seg[@"focusY0"] ? [seg[@"focusY0"] doubleValue]
+                       : (seg[@"focusY"] ? [seg[@"focusY"] doubleValue] : 0.5);
+            double fy1 = seg[@"focusY1"] ? [seg[@"focusY1"] doubleValue] : fy0;
             double a0 = seg[@"alpha0"] ? [seg[@"alpha0"] doubleValue] : 1.0;
             double a1 = seg[@"alpha1"] ? [seg[@"alpha1"] doubleValue] : a0;
             NSString *caption = [seg[@"caption"] isKindOfClass:[NSString class]] ? seg[@"caption"] : nil;
@@ -324,7 +332,8 @@ main(int argc, const char **argv)
                     ctx, cs, img,
                     lerp(a0, a1, et),
                     lerp(z0, z1, et),
-                    fx, fy,
+                    lerp(fx0, fx1, et),
+                    lerp(fy0, fy1, et),
                     caption, keys,
                     lerp(ca0, ca1, et));
                 if (fwrite(buf, 1, frameBytes, stdout) != frameBytes) {

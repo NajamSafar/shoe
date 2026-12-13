@@ -568,7 +568,8 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         sess.launch()
         time.sleep(0.45)
         sess.cmd("activate")
-        time.sleep(0.15)
+        sess.cmd(f"frame {WIN_W} {WIN_H}")
+        time.sleep(0.2)
         img_reopen_0 = next_frame(sess)
         storyboard.append({
             "image": img_reopen_0, "frames": 26,
@@ -619,21 +620,26 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         sess.at("status", f"--id={t_err}", "error", "1 test failed")
         time.sleep(0.35)
 
-        # Show titlebar badge dot briefly before opening Switcher
+        # Show titlebar badge dot calmly at 1.0x before opening Switcher
         img_badge = next_frame(sess)
         storyboard.append({
-            "image": img_badge, "frames": 65,
-            "zoom0": 1.0, "zoom1": 1.10, "focusX": 0.45, "focusY": 0.22,
+            "image": img_badge, "frames": 60,
+            "zoom0": 1.0, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.28,
             "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
         })
 
-        # Open Fuzzy Switcher & type "deploy" smoothly
+        # Open Fuzzy Switcher: single smooth zoom 1.0 -> 1.12 at fixed focus, then hold steady while typing
         sess.cmd("switcher")
         time.sleep(0.25)
         img_sw_open = next_frame(sess)
         storyboard.append({
-            "image": img_sw_open, "frames": 65,
-            "zoom0": 1.10, "zoom1": 1.14, "focusX": 0.50, "focusY": 0.28,
+            "image": img_sw_open, "frames": 55,
+            "zoom0": 1.0, "zoom1": 1.12, "focusX": 0.50, "focusY": 0.28,
+            "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
+        })
+        storyboard.append({
+            "image": img_sw_open, "frames": 25,
+            "zoom0": 1.12, "zoom1": 1.12, "focusX": 0.50, "focusY": 0.28,
             "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
         })
 
@@ -645,18 +651,23 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             img_ch = next_frame(sess)
             storyboard.append({
                 "image": img_ch, "frames": 9,
-                "zoom0": 1.14, "zoom1": 1.14, "focusX": 0.50, "focusY": 0.28,
+                "zoom0": 1.12, "zoom1": 1.12, "focusX": 0.50, "focusY": 0.28,
                 "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
             })
 
-        # Hold filtered result, then jump to tab!
-        storyboard[-1]["frames"] = 48
+        # Hold filtered result, then jump to tab and smoothly return to 1.0x at the same focus
+        storyboard[-1]["frames"] = 45
         sess.cmd("switcherConfirm")
         time.sleep(0.3)
         img_jumped = next_frame(sess)
         storyboard.append({
-            "image": img_jumped, "frames": 75,
-            "zoom0": 1.14, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.28,
+            "image": img_jumped, "frames": 50,
+            "zoom0": 1.12, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.28,
+            "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
+        })
+        storyboard.append({
+            "image": img_jumped, "frames": 35,
+            "zoom0": 1.0, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.28,
             "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
         })
 
@@ -669,8 +680,8 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         time.sleep(0.25)
         img_pal = next_frame(sess)
         storyboard.append({
-            "image": img_pal, "frames": 45,
-            "zoom0": 1.0, "zoom1": 1.12, "focusX": 0.50, "focusY": 0.28,
+            "image": img_pal, "frames": 50,
+            "zoom0": 1.0, "zoom1": 1.10, "focusX": 0.50, "focusY": 0.30,
             "caption": "Every command, one palette.", "keys": ["⇧", "⌘", "P"],
         })
 
@@ -682,23 +693,51 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             img_ch = next_frame(sess)
             storyboard.append({
                 "image": img_ch, "frames": 9,
-                "zoom0": 1.12, "zoom1": 1.12, "focusX": 0.50, "focusY": 0.28,
+                "zoom0": 1.10, "zoom1": 1.10, "focusX": 0.50, "focusY": 0.30,
                 "caption": "Every command, one palette.", "keys": ["⇧", "⌘", "P"],
             })
-        storyboard[-1]["frames"] = 85
+        storyboard[-1]["frames"] = 75
 
-        # Gentle pull back to full view at loop end
+        # Smooth pull back to 1.0x at the exact same focus (0.50, 0.30), then hold cleanly
         sess.cmd("panelClose")
         time.sleep(0.2)
         img_end = next_frame(sess)
         storyboard.append({
-            "image": img_end, "frames": 60,
-            "zoom0": 1.12, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.35,
+            "image": img_end, "frames": 45,
+            "zoom0": 1.10, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.30,
             "caption": "Every command, one palette.", "keys": ["⇧", "⌘", "P"],
             "capAlpha0": 1.0, "capAlpha1": 0.0,
         })
+        storyboard.append({
+            "image": img_end, "frames": 25,
+            "zoom0": 1.0, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.30,
+            "caption": "", "keys": [],
+            "capAlpha0": 0.0, "capAlpha1": 0.0,
+        })
     finally:
         sess.close()
+
+    # Guard against accidental camera jumps between consecutive visible segments
+    prev = None
+    for idx, seg in enumerate(storyboard):
+        if seg.get("image") is None:
+            prev = None
+            continue
+        z0 = seg.get("zoom0", 1.0)
+        z1 = seg.get("zoom1", z0)
+        fx0 = seg.get("focusX0", seg.get("focusX", 0.5))
+        fx1 = seg.get("focusX1", fx0)
+        fy0 = seg.get("focusY0", seg.get("focusY", 0.5))
+        fy1 = seg.get("focusY1", fy0)
+        if prev is not None:
+            pz1, pfx1, pfy1 = prev
+            if abs(z0 - pz1) > 1e-6:
+                raise RuntimeError(f"storyboard zoom jump at seg {idx}: {pz1} -> {z0}")
+            if z0 > 1.0001 and (abs(fx0 - pfx1) > 1e-6 or abs(fy0 - pfy1) > 1e-6):
+                raise RuntimeError(
+                    f"storyboard focus jump at seg {idx}: ({pfx1},{pfy1}) -> ({fx0},{fy0})"
+                )
+        prev = (z1, fx1, fy1)
 
     story_path = work / "storyboard.json"
     story_path.write_text(json.dumps(storyboard, indent=2))
