@@ -717,6 +717,32 @@ html { scroll-padding-top: 32px; }
 body { font-size: 15px; line-height: 1.68; }
 .docs-menu-btn { display: none; }
 
+/* Keep sidebar rock-solid across Docs <-> Docs while fading smoothly on Home <-> Docs */
+@media (min-width: 901px) {
+  .sidebar { view-transition-name: docs-sidebar; }
+  .content { view-transition-name: docs-content; }
+}
+::view-transition-group(docs-sidebar) {
+  animation-duration: 0.01ms;
+}
+::view-transition-old(docs-sidebar),
+::view-transition-new(docs-sidebar) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(docs-sidebar):only-child {
+  animation: 160ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-out;
+}
+::view-transition-new(docs-sidebar):only-child {
+  animation: 220ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-in;
+}
+::view-transition-old(docs-content) {
+  animation: 140ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-out;
+}
+::view-transition-new(docs-content) {
+  animation: 200ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-in;
+}
+
 /* ---------- 2-COLUMN SHELL ---------- */
 .docs-shell {
   max-width: 1120px;

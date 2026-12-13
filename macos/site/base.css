@@ -1,5 +1,9 @@
 /* Shared design foundation for Shoe landing page and documentation */
 
+@view-transition {
+  navigation: auto;
+}
+
 :root {
   color-scheme: light;
   --page-bg: #ffffff;
@@ -104,6 +108,7 @@ kbd {
 
 /* ---------- TOP NAV (Robbie Tilton restraint) ---------- */
 .nav {
+  view-transition-name: site-nav;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -279,13 +284,44 @@ kbd {
   caret-color: var(--t-cursor);
 }
 
+/* ---------- VIEW TRANSITIONS (Home <-> Docs & Docs <-> Docs) ---------- */
+::view-transition-old(root) {
+  animation: 160ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-out;
+}
+::view-transition-new(root) {
+  animation: 220ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-in;
+}
+::view-transition-group(site-nav) {
+  animation-duration: 0.01ms;
+  z-index: 10;
+}
+::view-transition-old(site-nav),
+::view-transition-new(site-nav) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+@keyframes vt-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes vt-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 @media (max-width: 640px) {
   .nav-meta, .nav-hide-sm, .quake-hide-sm { display: none; }
   .nav-right { gap: 14px; }
   .quake-nav { gap: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation: none; }
   html { scroll-behavior: auto; }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
   @keyframes quake-in { from { opacity: 0; } }
   @keyframes quake-out { to { opacity: 0; } }
 }
