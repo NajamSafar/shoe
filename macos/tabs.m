@@ -652,7 +652,7 @@ shade(NSColor *color, CGFloat amount)
 
     /* The tab bar (the selected tab's window has it) shows the new title */
     if (_titlebarTabs) {
-        __weak FootWindow *weak = (FootWindow *)(self.tabGroup.selectedWindow ?: self);
+        __weak FootWindow *weak = (FootWindow *)(self.tabGroup.selectedWindow != nil ? self.tabGroup.selectedWindow : self);
         perform_soon(^{
             if ([weak isKindOfClass:[FootWindow class]])
                 [weak styleTabBar];
@@ -944,13 +944,13 @@ shade(NSColor *color, CGFloat amount)
     _tabOverlay.trailing = (new_tab != nil && !new_tab.hidden) ? NSWidth(new_tab.frame) : 0;
 
     NSMutableArray<NSString *> *titles = [NSMutableArray array];
-    NSArray<NSWindow *> *windows = self.tabGroup.windows ?: @[self];
+    NSArray<NSWindow *> *windows = self.tabGroup.windows != nil ? self.tabGroup.windows : @[self];
     for (NSWindow *w in windows) {
         NSString *t = w.tab.title.length > 0 ? w.tab.title : w.title;
-        [titles addObject:t ?: @""];
+        [titles addObject:t != nil ? t : @""];
     }
     _tabOverlay.titles = titles;
-    NSUInteger selected = [windows indexOfObject:self.tabGroup.selectedWindow ?: self];
+    NSUInteger selected = [windows indexOfObject:self.tabGroup.selectedWindow != nil ? self.tabGroup.selectedWindow : self];
     _tabOverlay.selected = selected == NSNotFound ? 0 : selected;
     _tabOverlay.color = _titlebarColor;
     _tabOverlay.needsDisplay = YES;
