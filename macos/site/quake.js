@@ -1,17 +1,67 @@
 /* Shared interactive Quake Terminal overlay for Shoe landing page & docs */
 (function () {
+  var VERSION = '1.0.3';
   var siteRoot = document.body.getAttribute('data-site-root') || '';
-  var quake = document.getElementById('quake');
 
+  function detectLocation() {
+    if (!siteRoot) {
+      return { path: '~', area: 'home', slug: '' };
+    }
+    if (siteRoot === '../') {
+      return { path: '~/docs', area: 'docs', slug: '' };
+    }
+    var segs = window.location.pathname.replace(/\/+$/, '').split('/');
+    var slug = segs[segs.length - 1] || '';
+    if (slug === 'index.html' && segs.length > 1) slug = segs[segs.length - 2] || '';
+    return {
+      path: slug && slug !== 'docs' ? '~/docs/' + slug : '~/docs',
+      area: 'docs',
+      slug: slug && slug !== 'docs' ? slug : ''
+    };
+  }
+
+  var loc = detectLocation();
+
+  var places = {
+    home: { url: siteRoot || './', label: 'home', desc: 'Landing page' },
+    docs: { url: siteRoot + 'docs/', label: 'docs', desc: 'Documentation overview' },
+    github: { url: 'https://github.com/gobijan/shoe', label: 'github', desc: 'Source repository', external: true },
+    releases: { url: 'https://github.com/gobijan/shoe/releases/latest', label: 'releases', desc: 'Latest macOS download', external: true },
+    issues: { url: 'https://github.com/gobijan/shoe/issues', label: 'issues', desc: 'Bug reports & ideas', external: true },
+    llms: { url: siteRoot + 'llms.txt', label: 'llms.txt', desc: 'LLM-friendly site index' },
+    'llms-full': { url: siteRoot + 'llms-full.txt', label: 'llms-full.txt', desc: 'All docs in one text file' }
+  };
+
+  var placeAliases = {
+    '/': 'home',
+    '~': 'home',
+    repo: 'github',
+    download: 'releases',
+    'llms.txt': 'llms',
+    'llms-full.txt': 'llms-full'
+  };
+
+  var quake = document.getElementById('quake');
   if (!quake) {
     quake = document.createElement('dialog');
     quake.id = 'quake';
     quake.setAttribute('aria-label', 'Quake terminal');
     quake.innerHTML =
+      '<div class="quake-bar">' +
+      '  <span class="quake-path" id="quake-path"></span>' +
+      '  <nav class="quake-nav" aria-label="Quake navigation">' +
+      '    <a href="' + places.home.url + '"' + (loc.area === 'home' ? ' class="is-active"' : '') + '>home</a>' +
+      '    <a href="' + places.docs.url + '"' + (loc.area === 'docs' ? ' class="is-active"' : '') + '>docs</a>' +
+      '    <a href="' + places.github.url + '" target="_blank" rel="noopener">github</a>' +
+      '    <a href="' + places.releases.url + '" class="quake-hide-sm" target="_blank" rel="noopener">releases</a>' +
+      '    <a href="' + places.llms.url + '" class="quake-hide-sm">llms.txt</a>' +
+      '    <button type="button" id="quake-close" aria-label="Close Quake terminal">esc</button>' +
+      '  </nav>' +
+      '</div>' +
       '<div class="quake-term">' +
       '  <div id="quake-out"></div>' +
       '  <form class="quake-line" id="quake-form">' +
-      '    <label for="quake-in">~ ❯</label>' +
+      '    <label for="quake-in" id="quake-prompt"></label>' +
       '    <input id="quake-in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Command">' +
       '  </form>' +
       '</div>';
@@ -19,9 +69,15 @@
   }
   if (!quake.showModal) return;
 
+  var pathEl = document.getElementById('quake-path');
+  var promptEl = document.getElementById('quake-prompt');
+  if (pathEl) pathEl.textContent = loc.path;
+  if (promptEl) promptEl.textContent = loc.path + ' ❯';
+
   var out = document.getElementById('quake-out');
   var input = document.getElementById('quake-in');
   var form = document.getElementById('quake-form');
+  var closeBtn = document.getElementById('quake-close');
   var docsCache = null;
   var history = [];
   var histIdx = 0;
@@ -43,7 +99,7 @@
   }
 
   function findDoc(docs, query) {
-    var q = (query || '').toLowerCase().trim();
+    var q = (query || '').toLowerCase().trim().replace(/^docs\//, '').replace(/\/+$/, '');
     if (!q) return null;
     if (q === 'index' || q === 'overview' || q === 'shoe' || q === 'what-is-shoe') {
       return docs.find(function (d) { return !d.slug; }) || docs[0];
@@ -63,13 +119,17 @@
     return d;
   }
 
-  function printLink(prefix, label, href, suffix) {
+  function printLink(prefix, label, href, suffix, external) {
     var d = document.createElement('div');
     if (prefix) d.appendChild(document.createTextNode(prefix));
     var a = document.createElement('a');
     a.className = 'quake-link';
     a.href = href;
     a.textContent = label;
+    if (external) {
+      a.target = '_blank';
+      a.rel = 'noopener';
+    }
     d.appendChild(a);
     if (suffix) {
       var s = document.createElement('span');
@@ -85,6 +145,17 @@
     input.scrollIntoView({ block: 'nearest' });
   }
 
+  function navigatePlace(key) {
+    var p = places[key];
+    if (!p) return;
+    if (p.external) {
+      printLink('Opening ', p.label, p.url, ' (' + p.url.replace(/^https?:\/\//, '') + ')', true);
+      window.open(p.url, '_blank', 'noopener');
+      return;
+    }
+    window.location.href = p.url;
+  }
+
   function runDocsList() {
     return loadDocs().then(function (docs) {
       if (!docs.length) {
@@ -96,7 +167,29 @@
         var pad = ' '.repeat(Math.max(2, 20 - name.length));
         printLink('', name, docUrl(d.slug), pad + d.title);
       });
-      print('Tip: run "man <topic>", "grep <query>", or "open <topic>".', 'b0');
+      print('Tip: run "open <topic>", "man <topic>", or "grep <query>".', 'b0');
+    });
+  }
+
+  function runLs() {
+    print('Site:', 'r3');
+    ['home', 'docs', 'github', 'releases', 'issues', 'llms', 'llms-full'].forEach(function (k) {
+      var p = places[k];
+      var pad = ' '.repeat(Math.max(2, 20 - p.label.length));
+      printLink('  ', p.label, p.url, pad + p.desc, !!p.external);
+    });
+    print('');
+    print('Docs:', 'r3');
+    return loadDocs().then(function (docs) {
+      if (!docs.length) {
+        print('  Docs index unavailable.', 'r1');
+        return;
+      }
+      docs.forEach(function (d) {
+        var name = docSlug(d);
+        var pad = ' '.repeat(Math.max(2, 20 - name.length));
+        printLink('  ', name, docUrl(d.slug), pad + d.title);
+      });
     });
   }
 
@@ -126,7 +219,7 @@
   function runGrep(args) {
     var q = args.join(' ').trim().toLowerCase();
     if (!q) {
-      print('Usage: grep <query>  (e.g. grep quake, grep 7501, grep ssh)', 'b0');
+      print('Usage: grep <query>  (e.g. grep quake, grep 7577, grep ssh)', 'b0');
       return Promise.resolve();
     }
     var terms = q.split(/\s+/);
@@ -166,20 +259,31 @@
     });
   }
 
-  function runOpen(args) {
-    var target = (args[0] || '').toLowerCase().trim();
-    if (!target || target === 'docs') {
-      window.location.href = siteRoot + 'docs/';
+  function runNavigate(args, defaultTarget) {
+    var raw = (args[0] || '').toLowerCase().trim();
+    if (!raw) {
+      navigatePlace(defaultTarget || 'docs');
       return Promise.resolve();
     }
-    if (target === 'home' || target === '/' || target === '~') {
-      window.location.href = siteRoot || './';
+    if (raw === '..' || raw === '../') {
+      if (loc.slug) {
+        navigatePlace('docs');
+      } else if (loc.area === 'docs') {
+        navigatePlace('home');
+      } else {
+        print('Already at ~', 'b0');
+      }
+      return Promise.resolve();
+    }
+    var target = placeAliases[raw] || raw;
+    if (Object.prototype.hasOwnProperty.call(places, target)) {
+      navigatePlace(target);
       return Promise.resolve();
     }
     return loadDocs().then(function (docs) {
-      var doc = findDoc(docs, target);
+      var doc = findDoc(docs, raw);
       if (!doc) {
-        print('Unknown topic: ' + target + ' (try "docs")', 'r1');
+        print('Unknown destination: ' + raw + ' (try "ls" or "docs")', 'r1');
         return;
       }
       window.location.href = docUrl(doc.slug);
@@ -188,44 +292,60 @@
 
   var cmds = {
     help: function () {
-      print('docs             list documentation topics (alias: ls)');
-      print('man <topic>      preview a docs topic (e.g. man ssh, man cli)');
-      print('grep <query>     search all docs (e.g. grep 7501, grep quake)');
-      print('open <topic>     navigate to a docs page or "open home"');
-      print('shoe             about Shoe 1.0.1');
-      print('install          show Homebrew install command');
-      print('bench            compare Shoe against kitty and Ghostty');
+      print('Navigation:', 'r3');
+      print('  ls               list site pages and docs topics');
+      print('  open <target>    jump to home, docs, github, releases, or any doc page');
+      print('  cd <target>      same as open ("cd .." goes up, "cd" goes home)');
+      print('  home / github / releases / issues / llms');
+      print('  pwd              show current path');
+      print('');
+      print('Docs & Shoe:', 'r3');
+      print('  docs             list docs topics (or "docs <topic>" to preview)');
+      print('  man <topic>      preview a docs topic (e.g. man sessions, man ssh)');
+      print('  grep <query>     search all docs (e.g. grep 7577, grep quake)');
+      print('  shoe             about Shoe ' + VERSION);
+      print('  install          show Homebrew install command');
+      print('  bench            compare Shoe against kitty and Ghostty');
       if (window.shoeApplyTheme) {
-        print('theme <name>     preview a terminal theme (e.g. theme nord)');
+        print('  theme <name>     preview a terminal theme (e.g. theme nord)');
       }
-      print('quake            show shoe.ini options for the Quake terminal');
-      print('clear            clear output');
-      print('exit             close (or press Esc)');
+      print('  quake            show shoe.ini options for the Quake terminal');
+      print('  clear / exit     clear output or close (Esc)');
     },
+    ls: runLs,
+    pwd: function () { print(loc.path); },
+    home: function () { navigatePlace('home'); },
+    github: function () { navigatePlace('github'); },
+    repo: function () { navigatePlace('github'); },
+    releases: function () { navigatePlace('releases'); },
+    download: function () { navigatePlace('releases'); },
+    issues: function () { navigatePlace('issues'); },
+    llms: function () { navigatePlace('llms'); },
+    'llms-full': function () { navigatePlace('llms-full'); },
     docs: function (args) { return args.length ? runMan(args) : runDocsList(); },
-    ls: function () { return runDocsList(); },
     man: runMan,
     cat: runMan,
     grep: runGrep,
     search: runGrep,
-    open: runOpen,
-    cd: runOpen,
+    open: function (args) { return runNavigate(args, 'docs'); },
+    go: function (args) { return runNavigate(args, 'docs'); },
+    cd: function (args) { return runNavigate(args, 'home'); },
     shoe: function () {
-      print('Shoe 1.0.1: The persistent terminal for Mac', 'r3');
+      print('Shoe ' + VERSION + ': The persistent terminal for Mac', 'r3');
       print('Stack:   AppKit · Core Animation · CoreText · pixman · shoed');
       print('Speed:   75 ms startup · 31 MiB idle · 0.04% idle CPU');
       print('License: MIT (github.com/gobijan/shoe)', 'b0');
     },
     install: function () {
       print('brew install --cask gobijan/tap/shoe', 'r2');
-      print('or download Shoe.app from github.com/gobijan/shoe/releases');
+      printLink('or download Shoe.app from ', 'github.com/gobijan/shoe/releases', places.releases.url, '', true);
     },
     theme: function (args) {
       var name = args[0];
       var themes = window.FOOT_THEMES || {};
       var names = Object.keys(themes).sort();
       if (!window.shoeApplyTheme || !names.length) {
-        print('Theme preview is available on Home ("open home").', 'b0');
+        print('Theme preview is available on Home ("home").', 'b0');
         return;
       }
       if (!name) {
@@ -268,8 +388,8 @@
   function toggleQuake() {
     if (quake.open) return hide();
     if (!out.childNodes.length) {
-      print('Shoe 1.0.1 · Quake Terminal. Press Option+` anywhere on macOS.');
-      print('Type help, docs, man <topic>, or grep <query>. Esc to close.', 'b0');
+      print('Shoe ' + VERSION + ' · Quake Terminal. Press Option+` anywhere on macOS.');
+      print('Navigate with home, docs, github, open <page>, or grep <query>. Tab completes.', 'b0');
     }
     quake.showModal();
     input.focus();
@@ -283,7 +403,10 @@
     var args = parts.slice(1);
 
     var line = document.createElement('div');
-    line.innerHTML = '<b style="color:var(--t-r5)">~ ❯</b> ';
+    var promptSpan = document.createElement('b');
+    promptSpan.style.color = 'var(--t-r5)';
+    promptSpan.textContent = loc.path + ' ❯ ';
+    line.appendChild(promptSpan);
     line.appendChild(document.createTextNode(raw));
     out.appendChild(line);
 
@@ -300,8 +423,19 @@
           res.then(scrollBottom);
           return;
         }
+      } else if (!args.length) {
+        loadDocs().then(function (docs) {
+          var exact = docs.find(function (d) { return d.slug === name; });
+          if (exact) {
+            window.location.href = docUrl(exact.slug);
+          } else {
+            print(name + ': command not found (try help or ls)', 'r1');
+            scrollBottom();
+          }
+        });
+        return;
       } else {
-        print(name + ': command not found (try help or docs)', 'r1');
+        print(name + ': command not found (try help or ls)', 'r1');
       }
     }
     scrollBottom();
@@ -325,22 +459,42 @@
       var val = input.value;
       var tokens = val.split(/\s+/);
       if (tokens.length === 1) {
-        var hit = Object.keys(cmds).find(function (c) { return c.indexOf(tokens[0].toLowerCase()) === 0; });
-        if (hit) input.value = hit + ' ';
-      } else if (tokens.length === 2 && /^(man|cat|open|cd|docs)$/.test(tokens[0].toLowerCase())) {
+        var q1 = tokens[0].toLowerCase();
+        var hit = Object.keys(cmds).find(function (c) { return c.indexOf(q1) === 0; });
+        if (hit) {
+          input.value = hit + (/^(home|github|repo|releases|download|issues|llms|llms-full|ls|pwd|clear|exit|shoe|install|bench|quake)$/.test(hit) ? '' : ' ');
+        } else {
+          loadDocs().then(function (docs) {
+            var doc = docs.find(function (d) { return d.slug && d.slug.indexOf(q1) === 0; });
+            if (doc) input.value = doc.slug;
+          });
+        }
+      } else if (tokens.length === 2 && /^(open|cd|go)$/.test(tokens[0].toLowerCase())) {
+        var q2 = tokens[1].toLowerCase();
+        var placeHit = Object.keys(places).find(function (k) { return k.indexOf(q2) === 0; });
+        if (placeHit) {
+          input.value = tokens[0] + ' ' + placeHit;
+        } else {
+          loadDocs().then(function (docs) {
+            var doc = docs.find(function (d) { return docSlug(d).indexOf(q2) === 0; });
+            if (doc) input.value = tokens[0] + ' ' + docSlug(doc);
+          });
+        }
+      } else if (tokens.length === 2 && /^(man|cat|docs)$/.test(tokens[0].toLowerCase())) {
         loadDocs().then(function (docs) {
-          var q = tokens[1].toLowerCase();
-          var doc = docs.find(function (d) { return docSlug(d).indexOf(q) === 0; });
+          var q3 = tokens[1].toLowerCase();
+          var doc = docs.find(function (d) { return docSlug(d).indexOf(q3) === 0; });
           if (doc) input.value = tokens[0] + ' ' + docSlug(doc);
         });
       }
     }
   });
 
+  if (closeBtn) closeBtn.addEventListener('click', hide);
   quake.addEventListener('cancel', function (e) { e.preventDefault(); hide(); });
   quake.addEventListener('click', function (e) {
     if (e.target === quake) hide();
-    else if (e.target.closest('a')) return;
+    else if (e.target.closest('a, button')) return;
     else if (!window.getSelection().toString()) input.focus();
   });
 
