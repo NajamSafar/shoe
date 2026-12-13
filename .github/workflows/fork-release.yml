@@ -17,23 +17,15 @@ jobs:
       - name: Install build tools
         run: brew install meson ninja bison
 
-      - name: Build (Apple Silicon and Intel)
+      - name: Build (Apple Silicon)
         run: |
           meson setup build --native-file macos/native.ini --buildtype=release
           ninja -C build
-          meson setup build-x86_64 --native-file macos/native.ini --cross-file macos/x86_64.ini --buildtype=release
-          ninja -C build-x86_64
 
-      - name: Universal Shoe.app
+      - name: Zip Shoe.app
         run: |
           app=$(find build -maxdepth 3 -name Shoe.app -type d | head -1)
-          app86=$(find build-x86_64 -maxdepth 3 -name Shoe.app -type d | head -1)
           mkdir dist && cp -R "$app" dist/Shoe.app
-          for bin in dist/Shoe.app/Contents/MacOS/*; do
-            name=$(basename "$bin")
-            lipo -create "$bin" "$app86/Contents/MacOS/$name" -output "$bin.u" && mv "$bin.u" "$bin"
-          done
-          codesign --force --deep --sign - --timestamp=none dist/Shoe.app
           (cd dist && ditto -c -k --keepParent Shoe.app Shoe-titlebar-tabs.zip)
 
       - uses: actions/upload-artifact@v4
