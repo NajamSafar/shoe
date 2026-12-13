@@ -34,9 +34,12 @@ TIMEOUT = 60
 WIN_W = 1150
 WIN_H = 630
 
-# Exact 1:1 1080p Retina capture for demo.mp4: 960x540 logical pt @ 2x -> 1920x1080 unscaled
-DEMO_W = 960
-DEMO_H = 540
+# Exact 1:1 native macOS Retina capture for demo.mp4 matching .hero-shot (1152px max-width):
+# 1152x648 logical pt (exact 16:9) @ 2x -> 2304x1296 unscaled physical Retina pixels
+DEMO_W = 1152
+DEMO_H = 648
+DEMO_PX_W = DEMO_W * 2
+DEMO_PX_H = DEMO_H * 2
 
 # ANSI helpers for crisp terminal scenes
 DIM = "\033[2m"
@@ -482,7 +485,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
     sess = ShoeSession(
         shoe, driver, work,
         persistent=True, titlebar_style="tabs",
-        font_size=12.0, win_w=DEMO_W, win_h=DEMO_H,
+        font_size=13.5, win_w=DEMO_W, win_h=DEMO_H,
     )
     try:
         # ---- Scene 1: Native splits (Cmd+D, Shift+Cmd+D) ----
@@ -797,23 +800,25 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
     story_path = work / "storyboard.json"
     story_path.write_text(json.dumps(storyboard, indent=2))
 
-    # Render poster frame (demo.webp)
+    # Render poster frame (demo.webp) at exact 1:1 Retina dimensions
     poster_png = work / "poster.png"
+    size_arg = f"{DEMO_PX_W}x{DEMO_PX_H}"
     subprocess.run(
-        [str(composer), str(story_path), "--poster", str(poster_png), str(poster_segment_index), "1.0"],
+        [str(composer), str(story_path), "--size", size_arg,
+         "--poster", str(poster_png), str(poster_segment_index), "1.0"],
         check=True,
     )
     to_webp(poster_png, SITE / "demo.webp", quality=88)
     print("  wrote macos/site/demo.webp")
 
-    # Pipe raw 1920x1080 60fps BGRA frames from capture-compose into ffmpeg
+    # Pipe raw 2304x1296 60fps BGRA frames from capture-compose into ffmpeg
     out_mp4 = SITE / "demo.mp4"
     tmp_mp4 = work / "demo.mp4"
     total_frames = sum(s["frames"] for s in storyboard)
-    print(f"  encoding {total_frames} frames ({total_frames / 60.0:.1f}s @ 1080p60) -> macos/site/demo.mp4...")
+    print(f"  encoding {total_frames} frames ({total_frames / 60.0:.1f}s @ {size_arg} 60fps) -> macos/site/demo.mp4...")
 
     comp_proc = subprocess.Popen(
-        [str(composer), str(story_path)],
+        [str(composer), str(story_path), "--size", size_arg],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -821,10 +826,10 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         [
             "ffmpeg", "-y", "-v", "error",
             "-f", "rawvideo", "-pix_fmt", "bgra",
-            "-s", "1920x1080", "-r", "60",
+            "-s", size_arg, "-r", "60",
             "-i", "pipe:0",
             "-an",
-            "-c:v", "libx264", "-preset", "slow", "-crf", "21",
+            "-c:v", "libx264", "-preset", "slow", "-crf", "22",
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
             str(tmp_mp4),

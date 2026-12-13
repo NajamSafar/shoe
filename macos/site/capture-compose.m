@@ -15,8 +15,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static const int WIDTH = 1920;
-static const int HEIGHT = 1080;
+static int WIDTH = 2304;
+static int HEIGHT = 1296;
 
 static double
 ease_in_out(double t)
@@ -343,8 +343,8 @@ draw_window_transition(CGContextRef ctx, CGImageRef fromImg, CGImageRef toImg,
         return;
     }
 
-    /* Flush edge-to-edge 1:1 window transition (HTML video frame provides outer corner radius) */
-    const double scale = drawRect.size.width / 960.0;
+    /* Flush edge-to-edge 1:1 window transition (2x Retina: 38pt titlebar = 76px) */
+    const double scale = (double)WIDTH / 1152.0;
     const CGFloat titleH = 38.0 * scale;
     const CGFloat contentTop = CGRectGetMaxY(drawRect) - titleH;
     const CGFloat contentY = CGRectGetMinY(drawRect);
@@ -463,11 +463,27 @@ main(int argc, const char **argv)
 {
     @autoreleasepool {
         if (argc < 2) {
-            fprintf(stderr, "usage: capture-compose <storyboard.json> [--poster <out.png> <seg> <t>]\n");
+            fprintf(stderr, "usage: capture-compose <storyboard.json> [--size WxH] [--poster <out.png> <seg> <t>]\n");
             return 2;
         }
 
         NSString *jsonPath = @(argv[1]);
+        NSString *posterPath = nil;
+        NSInteger posterSeg = -1;
+        double posterT = 1.0;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--size") == 0 && i + 1 < argc) {
+                int w = 0, h = 0;
+                if (sscanf(argv[++i], "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
+                    WIDTH = w;
+                    HEIGHT = h;
+                }
+            } else if (strcmp(argv[i], "--poster") == 0 && i + 3 < argc) {
+                posterPath = @(argv[++i]);
+                posterSeg = atoi(argv[++i]);
+                posterT = atof(argv[++i]);
+            }
+        }
         NSData *jsonData = [NSData dataWithContentsOfFile:jsonPath];
         if (jsonData == nil) {
             fprintf(stderr, "capture-compose: cannot read %s\n", argv[1]);
@@ -493,10 +509,9 @@ main(int argc, const char **argv)
         NSMutableDictionary<NSString *, id> *cache = [NSMutableDictionary dictionary];
 
         /* Optional poster mode: render one single frame to PNG */
-        if (argc >= 6 && strcmp(argv[2], "--poster") == 0) {
-            NSString *posterPath = @(argv[3]);
-            NSInteger segIdx = atoi(argv[4]);
-            double t = atof(argv[5]);
+        if (posterPath != nil) {
+            NSInteger segIdx = posterSeg;
+            double t = posterT;
             if (segIdx < 0 || segIdx >= (NSInteger)segments.count) {
                 fprintf(stderr, "capture-compose: poster segment %ld out of range\n", (long)segIdx);
                 return 1;
