@@ -37,6 +37,7 @@
     '~': 'home',
     repo: 'github',
     download: 'releases',
+    overview: 'docs',
     'llms.txt': 'llms',
     'llms-full.txt': 'llms-full'
   };
@@ -94,12 +95,24 @@
     return siteRoot + 'docs/' + (slug ? slug + '/' : '');
   }
 
+  function docDisplayPath(slug) {
+    return '/docs/' + (slug ? slug + '/' : '');
+  }
+
   function docSlug(doc) {
     return doc.slug || 'overview';
   }
 
+  function normalizePathArg(raw) {
+    var s = (raw || '').toLowerCase().trim();
+    if (s === '/' || s === '~' || s === '~/' || s === '.' || s === './' || s === '..' || s === '../') {
+      return s;
+    }
+    return s.replace(/^~\//, '').replace(/^\/+/, '').replace(/\/+$/, '');
+  }
+
   function findDoc(docs, query) {
-    var q = (query || '').toLowerCase().trim().replace(/^docs\//, '').replace(/\/+$/, '');
+    var q = normalizePathArg(query).replace(/^docs\//, '');
     if (!q) return null;
     if (q === 'index' || q === 'overview' || q === 'shoe' || q === 'what-is-shoe') {
       return docs.find(function (d) { return !d.slug; }) || docs[0];
@@ -145,15 +158,37 @@
     input.scrollIntoView({ block: 'nearest' });
   }
 
+  function isCurrentPlace(key) {
+    if (key === 'home') return loc.area === 'home';
+    if (key === 'docs') return loc.area === 'docs' && !loc.slug;
+    return false;
+  }
+
+  function isCurrentDoc(doc) {
+    return loc.area === 'docs' && loc.slug === (doc.slug || '');
+  }
+
   function navigatePlace(key) {
     var p = places[key];
     if (!p) return;
+    if (isCurrentPlace(key)) {
+      print('Already at ' + loc.path, 'b0');
+      return;
+    }
     if (p.external) {
       printLink('Opening ', p.label, p.url, ' (' + p.url.replace(/^https?:\/\//, '') + ')', true);
       window.open(p.url, '_blank', 'noopener');
       return;
     }
     window.location.href = p.url;
+  }
+
+  function navigateDoc(doc) {
+    if (isCurrentDoc(doc)) {
+      print('Already at ' + loc.path, 'b0');
+      return;
+    }
+    window.location.href = docUrl(doc.slug);
   }
 
   function runDocsList() {
@@ -199,7 +234,7 @@
     return loadDocs().then(function (docs) {
       var doc = findDoc(docs, topic);
       if (!doc) {
-        print('No manual entry for "' + topic + '". Run "docs" to list topics.', 'r1');
+        print('No manual entry for "' + topic + '". Run "ls" to list topics.', 'r1');
         return;
       }
       print(doc.title + ' (' + doc.section + ')', 'r3');
@@ -212,7 +247,7 @@
         });
       }
       print('');
-      printLink('Read full page → ', docUrl(doc.slug).replace(/^(\.\.\/)+/, '/'), docUrl(doc.slug), '');
+      printLink('Read full page → ', docDisplayPath(doc.slug), docUrl(doc.slug), '');
     });
   }
 
@@ -260,9 +295,13 @@
   }
 
   function runNavigate(args, defaultTarget) {
-    var raw = (args[0] || '').toLowerCase().trim();
+    var raw = normalizePathArg(args[0] || '');
     if (!raw) {
       navigatePlace(defaultTarget || 'docs');
+      return Promise.resolve();
+    }
+    if (raw === '.' || raw === './') {
+      print('Already at ' + loc.path, 'b0');
       return Promise.resolve();
     }
     if (raw === '..' || raw === '../') {
@@ -275,6 +314,7 @@
       }
       return Promise.resolve();
     }
+    if (raw === '~/') raw = '~';
     var target = placeAliases[raw] || raw;
     if (Object.prototype.hasOwnProperty.call(places, target)) {
       navigatePlace(target);
@@ -283,10 +323,10 @@
     return loadDocs().then(function (docs) {
       var doc = findDoc(docs, raw);
       if (!doc) {
-        print('Unknown destination: ' + raw + ' (try "ls" or "docs")', 'r1');
+        print('Unknown destination: ' + raw + ' (try "ls")', 'r1');
         return;
       }
-      window.location.href = docUrl(doc.slug);
+      navigateDoc(doc);
     });
   }
 
@@ -296,11 +336,10 @@
       print('  ls               list site pages and docs topics');
       print('  open <target>    jump to home, docs, github, releases, or any doc page');
       print('  cd <target>      same as open ("cd .." goes up, "cd" goes home)');
-      print('  home / github / releases / issues / llms');
+      print('  home / docs / github / releases / issues / llms.txt');
       print('  pwd              show current path');
       print('');
       print('Docs & Shoe:', 'r3');
-      print('  docs             list docs topics (or "docs <topic>" to preview)');
       print('  man <topic>      preview a docs topic (e.g. man sessions, man ssh)');
       print('  grep <query>     search all docs (e.g. grep 7577, grep quake)');
       print('  shoe             about Shoe ' + VERSION);
@@ -315,6 +354,12 @@
     ls: runLs,
     pwd: function () { print(loc.path); },
     home: function () { navigatePlace('home'); },
+    docs: function (args) {
+      if (args.length) return runMan(args);
+      if (isCurrentPlace('docs')) return runDocsList();
+      navigatePlace('docs');
+      return Promise.resolve();
+    },
     github: function () { navigatePlace('github'); },
     repo: function () { navigatePlace('github'); },
     releases: function () { navigatePlace('releases'); },
@@ -322,7 +367,6 @@
     issues: function () { navigatePlace('issues'); },
     llms: function () { navigatePlace('llms'); },
     'llms-full': function () { navigatePlace('llms-full'); },
-    docs: function (args) { return args.length ? runMan(args) : runDocsList(); },
     man: runMan,
     cat: runMan,
     grep: runGrep,
@@ -376,13 +420,70 @@
     exit: function () { hide(); }
   };
 
+  var noArgCmds = {
+    home: true, github: true, repo: true, releases: true, download: true,
+    issues: true, llms: true, 'llms-full': true, 'llms.txt': true, 'llms-full.txt': true,
+    overview: true, ls: true, pwd: true, clear: true, exit: true,
+    shoe: true, install: true, bench: true, quake: true
+  };
+
+  function longestCommonPrefix(list) {
+    if (!list.length) return '';
+    var prefix = list[0];
+    for (var i = 1; i < list.length; i++) {
+      while (list[i].indexOf(prefix) !== 0) {
+        prefix = prefix.slice(0, -1);
+        if (!prefix) return '';
+      }
+    }
+    return prefix;
+  }
+
+  function uniqueSorted(list) {
+    var seen = Object.create(null);
+    var res = [];
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      if (v && !seen[v]) {
+        seen[v] = true;
+        res.push(v);
+      }
+    }
+    res.sort();
+    return res;
+  }
+
+  function applyCompletion(prefix, candidates, rebuild, addSpaceFn) {
+    var matches = uniqueSorted(candidates).filter(function (c) {
+      return c.indexOf(prefix) === 0;
+    });
+    if (!matches.length) return;
+    if (matches.length === 1) {
+      var trail = addSpaceFn && addSpaceFn(matches[0]) ? ' ' : '';
+      input.value = rebuild(matches[0]) + trail;
+      return;
+    }
+    var lcp = longestCommonPrefix(matches);
+    if (lcp.length > prefix.length) {
+      input.value = rebuild(lcp);
+    } else {
+      print(matches.slice(0, 16).join('  ') + (matches.length > 16 ? '  …' : ''), 'b0');
+      scrollBottom();
+    }
+  }
+
   function hide() {
     if (!quake.open || quake.classList.contains('hiding')) return;
     quake.classList.add('hiding');
-    quake.addEventListener('animationend', function () {
+    var done = false;
+    function finish() {
+      if (done) return;
+      done = true;
       quake.classList.remove('hiding');
-      quake.close();
-    }, { once: true });
+      if (quake.open) quake.close();
+    }
+    quake.addEventListener('animationend', finish, { once: true });
+    setTimeout(finish, 240);
   }
 
   function toggleQuake() {
@@ -423,15 +524,17 @@
           res.then(scrollBottom);
           return;
         }
+      } else if (!args.length && Object.prototype.hasOwnProperty.call(placeAliases, name)) {
+        navigatePlace(placeAliases[name]);
       } else if (!args.length) {
         loadDocs().then(function (docs) {
-          var exact = docs.find(function (d) { return d.slug === name; });
+          var exact = docs.find(function (d) { return docSlug(d) === name; });
           if (exact) {
-            window.location.href = docUrl(exact.slug);
+            navigateDoc(exact);
           } else {
             print(name + ': command not found (try help or ls)', 'r1');
-            scrollBottom();
           }
+          scrollBottom();
         });
         return;
       } else {
@@ -458,34 +561,35 @@
       e.preventDefault();
       var val = input.value;
       var tokens = val.split(/\s+/);
+      var cmd0 = (tokens[0] || '').toLowerCase();
       if (tokens.length === 1) {
-        var q1 = tokens[0].toLowerCase();
-        var hit = Object.keys(cmds).find(function (c) { return c.indexOf(q1) === 0; });
-        if (hit) {
-          input.value = hit + (/^(home|github|repo|releases|download|issues|llms|llms-full|ls|pwd|clear|exit|shoe|install|bench|quake)$/.test(hit) ? '' : ' ');
-        } else {
-          loadDocs().then(function (docs) {
-            var doc = docs.find(function (d) { return d.slug && d.slug.indexOf(q1) === 0; });
-            if (doc) input.value = doc.slug;
-          });
-        }
-      } else if (tokens.length === 2 && /^(open|cd|go)$/.test(tokens[0].toLowerCase())) {
-        var q2 = tokens[1].toLowerCase();
-        var placeHit = Object.keys(places).find(function (k) { return k.indexOf(q2) === 0; });
-        if (placeHit) {
-          input.value = tokens[0] + ' ' + placeHit;
-        } else {
-          loadDocs().then(function (docs) {
-            var doc = docs.find(function (d) { return docSlug(d).indexOf(q2) === 0; });
-            if (doc) input.value = tokens[0] + ' ' + docSlug(doc);
-          });
-        }
-      } else if (tokens.length === 2 && /^(man|cat|docs)$/.test(tokens[0].toLowerCase())) {
         loadDocs().then(function (docs) {
-          var q3 = tokens[1].toLowerCase();
-          var doc = docs.find(function (d) { return docSlug(d).indexOf(q3) === 0; });
-          if (doc) input.value = tokens[0] + ' ' + docSlug(doc);
+          var list = Object.keys(cmds).concat(['llms.txt', 'llms-full.txt']);
+          docs.forEach(function (d) { list.push(docSlug(d)); });
+          applyCompletion(
+            cmd0,
+            list,
+            function (m) { return m; },
+            function (m) { return Object.prototype.hasOwnProperty.call(cmds, m) && !noArgCmds[m]; }
+          );
         });
+      } else if (tokens.length === 2 && /^(open|cd|go)$/.test(cmd0)) {
+        var q2 = tokens[1].toLowerCase();
+        loadDocs().then(function (docs) {
+          var list = Object.keys(places);
+          docs.forEach(function (d) { list.push(docSlug(d)); });
+          applyCompletion(q2, list, function (m) { return tokens[0] + ' ' + m; });
+        });
+      } else if (tokens.length === 2 && /^(man|cat|docs)$/.test(cmd0)) {
+        var q3 = tokens[1].toLowerCase();
+        loadDocs().then(function (docs) {
+          var list = docs.map(docSlug);
+          applyCompletion(q3, list, function (m) { return tokens[0] + ' ' + m; });
+        });
+      } else if (tokens.length === 2 && cmd0 === 'theme' && window.shoeApplyTheme) {
+        var q4 = tokens[1].toLowerCase();
+        var tnames = ['default'].concat(Object.keys(window.FOOT_THEMES || {}));
+        applyCompletion(q4, tnames, function (m) { return tokens[0] + ' ' + m; });
       }
     }
   });
@@ -505,9 +609,17 @@
   if (quakeShowBtn) quakeShowBtn.addEventListener('click', toggleQuake);
 
   document.addEventListener('keydown', function (e) {
-    if (e.code !== 'Backquote' && e.code !== 'IntlBackslash') return;
     if (e.metaKey || e.ctrlKey) return;
-    if (!quake.open && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
+    if (quake.open) {
+      if (e.altKey && e.code === 'Backquote') {
+        e.preventDefault();
+        hide();
+      }
+      return;
+    }
+    if (e.code !== 'Backquote' && e.code !== 'IntlBackslash') return;
+    if (e.shiftKey && !e.altKey) return;
+    if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
     e.preventDefault();
     toggleQuake();
   });
