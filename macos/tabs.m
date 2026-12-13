@@ -580,8 +580,18 @@ shade(NSColor *color, CGFloat amount)
     toolbar.delegate = self;
     toolbar.centeredItemIdentifiers = [NSSet setWithObject:title_item];
     toolbar.allowsUserCustomization = NO;
-    self.toolbar = toolbar;
-    self.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+
+    /*
+     * Before macOS 26: no toolbar, so that the titlebar keeps its usual
+     * (compact) height, 28pt; the tab bar is in the titlebar itself, and
+     * without tabs, the window's own title is shown
+     */
+    if ([self compactTitlebar]) {
+        self.titleVisibility = NSWindowTitleVisible;
+    } else {
+        self.toolbar = toolbar;
+        self.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+    }
 
     /* The titlebar and the terminal are one (same color) */
     self.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
@@ -615,6 +625,13 @@ shade(NSColor *color, CGFloat amount)
 {
     if (!_titlebarTabs)
         return;
+
+    if ([self compactTitlebar]) {
+        const NSWindowTitleVisibility title = _hasTabBar ? NSWindowTitleHidden : NSWindowTitleVisible;
+        if (self.titleVisibility != title)
+            self.titleVisibility = title;
+        return;
+    }
 
     const BOOL visible = !full_screen || _hasTabBar;
 
@@ -824,7 +841,7 @@ shade(NSColor *color, CGFloat amount)
     if (clip == nil)
         clip = find_superview(tab_bar, @"NSTitlebarAccessoryContainerView");
     NSView *accessory = clip.subviews.firstObject;
-    NSView *toolbar = find_view(titlebar, @"NSToolbarView");
+    NSView *toolbar = [self compactTitlebar] ? titlebar : find_view(titlebar, @"NSToolbarView");
     if (clip == nil || accessory == nil || toolbar == nil) {
         LOG_WARN("titlebar tabs: AppKit's titlebar isn't as expected");
         return;
@@ -874,6 +891,14 @@ shade(NSColor *color, CGFloat amount)
                         [weak_self styleTabBar];
                     });
                 }];
+}
+
+/* Before macOS 26: the titlebar without a toolbar (28pt), tabs in it */
+- (BOOL)compactTitlebar
+{
+    if (@available(macOS 26, *))
+        return NO;
+    return YES;
 }
 
 /* macOS 26's tab bar sits 2pt lower; before, it fills the toolbar */
