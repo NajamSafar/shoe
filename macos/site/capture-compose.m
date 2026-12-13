@@ -147,14 +147,15 @@ draw_caption_pill(CGContextRef ctx, NSString *text, NSArray<NSString *> *keys, d
     CGPathRelease(rimPath);
     CGPathRelease(pillPath);
 
-    /* Caption text */
-    CGFloat baselineY = pillY + (pillH - (textAscent - textDescent)) * 0.5 - textDescent;
+    /* Caption text: optically centered by cap height so descenders never shift baseline */
+    NSFont *capFont = [NSFont systemFontOfSize:24.0 weight:NSFontWeightMedium];
+    CGFloat baselineY = pillY + (pillH - capFont.capHeight) * 0.5;
     CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
     CGContextSetTextPosition(ctx, pillX + padX, baselineY);
     CTLineDraw(textLine, ctx);
     CFRelease(textLine);
 
-    /* Keycaps */
+    /* Keycaps: center each symbol/letter by its exact glyph ink bounds */
     CGFloat kx = pillX + padX + textW + textToKeys;
     const CGFloat ky = pillY + (pillH - keyH) * 0.5;
     for (NSUInteger i = 0; i < keys.count; i++) {
@@ -171,11 +172,11 @@ draw_caption_pill(CGContextRef ctx, NSString *text, NSArray<NSString *> *keys, d
         CGPathRelease(kp);
 
         CTLineRef kl = create_line(keys[i], 19.0, NSFontWeightMedium, 0.94);
-        CGFloat ka = 0, kd = 0, klead = 0;
-        double kw = CTLineGetTypographicBounds(kl, &ka, &kd, &klead);
-        CGFloat kbase = ky + (keyH - (ka - kd)) * 0.5 - kd;
+        CGRect gb = CTLineGetBoundsWithOptions(kl, kCTLineBoundsUseGlyphPathBounds);
+        CGFloat kbase = ky + (keyH - gb.size.height) * 0.5 - gb.origin.y;
+        CGFloat kxDraw = kx + (boxW - gb.size.width) * 0.5 - gb.origin.x;
         CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
-        CGContextSetTextPosition(ctx, kx + (boxW - kw) * 0.5, kbase);
+        CGContextSetTextPosition(ctx, kxDraw, kbase);
         CTLineDraw(kl, ctx);
         CFRelease(kl);
 
