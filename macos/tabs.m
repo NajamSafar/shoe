@@ -111,28 +111,6 @@ find_superview(NSView *view, NSString *name)
 }
 
 
-/* Every view of the class named, below view (in order) */
-static void
-find_views(NSView *view, NSString *name, NSMutableArray<NSView *> *found)
-{
-    for (NSView *subview in view.subviews) {
-        if ([NSStringFromClass([subview class]) isEqualToString:name])
-            [found addObject:subview];
-        else
-            find_views(subview, name, found);
-    }
-}
-
-static void
-find_labels(NSView *view, NSMutableArray<NSTextField *> *found)
-{
-    for (NSView *subview in view.subviews) {
-        if ([subview isKindOfClass:[NSTextField class]])
-            [found addObject:(NSTextField *)subview];
-        find_labels(subview, found);
-    }
-}
-
 /* A shade of color: lighter on dark ones, darker on light ones */
 static NSColor *
 shade(NSColor *color, CGFloat amount)
@@ -141,6 +119,96 @@ shade(NSColor *color, CGFloat amount)
     const BOOL light = .299 * c.redComponent + .587 * c.greenComponent + .114 * c.blueComponent > .5;
     return [c blendedColorWithFraction:amount ofColor:light ? NSColor.blackColor : NSColor.whiteColor];
 }
+
+
+/*
+ * Before macOS 26, AppKit's tabs keep their own look whatever's changed
+ * in their views: this draws the compact ones (as iTerm2's Compact
+ * theme) over them. It takes no clicks: selecting, closing, dragging
+ * and reordering are AppKit's still.
+ */
+@interface FootTabOverlay : NSView
+@property (nonatomic, copy) NSArray<NSString *> *titles;
+@property (nonatomic) NSUInteger selected;
+@property (nonatomic, strong) NSColor *color;
+@property (nonatomic) CGFloat trailing;
+@end
+
+@implementation FootTabOverlay
+
+- (NSView *)hitTest:(NSPoint)point
+{
+    return nil;
+}
+
+- (BOOL)isOpaque
+{
+    return NO;
+}
+
+- (void)drawRect:(NSRect)dirty
+{
+    if (self.color == nil || self.titles.count == 0)
+        return;
+
+    const NSRect bounds = self.bounds;
+    const CGFloat width = MAX(0., NSWidth(bounds) - self.trailing);
+    [self.color setFill];
+    NSRectFill(NSMakeRect(0, 0, width, NSHeight(bounds)));
+
+    const NSUInteger n = self.titles.count;
+    const CGFloat tab_w = width / n;
+    NSColor *selected_fill = shade(self.color, .10);
+    NSColor *divider = shade(self.color, .18);
+
+    NSColor *base = [self.color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    const BOOL light = .299 * base.redComponent + .587 * base.greenComponent + .114 * base.blueComponent > .5;
+    NSColor *fg = light ? [NSColor colorWithWhite:.1 alpha:1] : [NSColor colorWithWhite:.95 alpha:1];
+    NSColor *fg_dim = [fg colorWithAlphaComponent:.55];
+
+    NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
+    para.alignment = NSTextAlignmentCenter;
+    para.lineBreakMode = NSLineBreakByTruncatingTail;
+
+    for (NSUInteger i = 0; i < n; i++) {
+        const BOOL is_selected = i == self.selected;
+        NSRect tab = NSMakeRect(round(i * tab_w), 0, round((i + 1) * tab_w) - round(i * tab_w), NSHeight(bounds));
+
+        if (is_selected && n > 1) {
+            [selected_fill setFill];
+            NSRectFill(tab);
+        }
+        if (i + 1 < n && i != self.selected && i + 1 != self.selected) {
+            [divider setFill];
+            NSRectFill(NSMakeRect(NSMaxX(tab) - 1, 6, 1, NSHeight(bounds) - 12));
+        }
+
+        NSFont *font = [NSFont systemFontOfSize:11.5 weight:is_selected ? NSFontWeightMedium : NSFontWeightRegular];
+        NSColor *color = is_selected ? fg : fg_dim;
+
+        /* The shortcut on the right, as AppKit's: Cmd+1 to Cmd+8 */
+        CGFloat right = 0;
+        if (i < 8 && n > 1) {
+            NSString *key = [NSString stringWithFormat:@"⌘%lu", (unsigned long)(i + 1)];
+            NSDictionary *attrs = @{NSFontAttributeName: [NSFont systemFontOfSize:10.5],
+                                    NSForegroundColorAttributeName: fg_dim};
+            NSSize size = [key sizeWithAttributes:attrs];
+            right = size.width + 10;
+            [key drawAtPoint:NSMakePoint(NSMaxX(tab) - right, NSMidY(tab) - size.height / 2)
+              withAttributes:attrs];
+        }
+
+        NSDictionary *attrs = @{NSFontAttributeName: font, NSForegroundColorAttributeName: color,
+                                NSParagraphStyleAttributeName: para};
+        NSString *title = self.titles[i];
+        const CGFloat h = [title sizeWithAttributes:attrs].height;
+        NSRect text = NSMakeRect(NSMinX(tab) + 22, NSMidY(tab) - h / 2,
+                                 MAX(0., NSWidth(tab) - 22 - MAX(right, 22)), h);
+        [title drawWithRect:text options:NSStringDrawingUsesLineFragmentOrigin attributes:attrs];
+    }
+}
+
+@end
 
 /* The window's title without tabs (in the toolbar): it takes no clicks */
 @interface FootTitleLabel : NSTextField
@@ -248,6 +316,7 @@ shade(NSColor *color, CGFloat amount)
 
 @implementation FootWindow {
     NSTextField *_shortcut;
+    FootTabOverlay *_tabOverlay;
     id _shortcutObserver;
 
     /* What its terminals' programs say (the most urgent of it) */
@@ -563,6 +632,15 @@ shade(NSColor *color, CGFloat amount)
 
     /* Not empty: NSToolbar removes items without a size */
     _titleLabel.stringValue = title.length > 0 ? title : @" ";
+
+    /* The tab bar (the selected tab's window has it) shows the new title */
+    if (_titlebarTabs) {
+        __weak FootWindow *weak = (FootWindow *)(self.tabGroup.selectedWindow ?: self);
+        perform_soon(^{
+            if ([weak isKindOfClass:[FootWindow class]])
+                [weak styleTabBar];
+        });
+    }
 }
 
 - (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar
@@ -821,60 +899,36 @@ shade(NSColor *color, CGFloat amount)
 
     NSView *titlebar = [self titlebarView];
     NSView *tab_bar = titlebar != nil ? find_view(titlebar, @"NSTabBar") : nil;
-    if (tab_bar == nil)
+    if (tab_bar == nil) {
+        [_tabOverlay removeFromSuperview];
         return;
-
-    tab_bar.wantsLayer = YES;
-    tab_bar.layer.backgroundColor = _titlebarColor.CGColor;
-
-    NSMutableArray<NSView *> *buttons = [NSMutableArray array];
-    find_views(tab_bar, @"NSTabButton", buttons);
-
-    NSArray<NSWindow *> *windows = self.tabGroup.windows;
-    const NSUInteger selected = [windows indexOfObject:self.tabGroup.selectedWindow];
-
-    NSColor *selected_color = shade(_titlebarColor, .12);
-    NSColor *divider = shade(_titlebarColor, .2);
-
-    [buttons enumerateObjectsUsingBlock:^(NSView *button, NSUInteger i, BOOL *stop) {
-        const BOOL is_selected = i == selected;
-        button.wantsLayer = YES;
-        button.layer.backgroundColor = is_selected ? selected_color.CGColor : NSColor.clearColor.CGColor;
-        button.layer.borderWidth = 0;
-        button.layer.cornerRadius = 0;
-
-        /* A thin divider on the right, as iTerm2's */
-        CALayer *line = nil;
-        for (CALayer *sub in button.layer.sublayers)
-            if ([sub.name isEqualToString:@"shoe-divider"])
-                line = sub;
-        if (line == nil) {
-            line = [CALayer layer];
-            line.name = @"shoe-divider";
-            [button.layer addSublayer:line];
-        }
-        line.frame = NSMakeRect(NSWidth(button.bounds) - 1, 5, 1, MAX(0., NSHeight(button.bounds) - 10));
-        line.backgroundColor = divider.CGColor;
-        line.hidden = is_selected || i + 1 == buttons.count || i + 1 == selected;
-
-        NSMutableArray<NSTextField *> *labels = [NSMutableArray array];
-        find_labels(button, labels);
-        for (NSTextField *label in labels) {
-            if (label == _shortcut)
-                continue;
-            label.font = [NSFont systemFontOfSize:11.5
-                                           weight:is_selected ? NSFontWeightMedium : NSFontWeightRegular];
-            label.textColor = is_selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
-        }
-    }];
-
-    /* AppKit's own backgrounds and borders of the bar */
-    for (NSString *name in @[@"NSTabBarBackgroundView", @"NSTabBarDividerView", @"NSVisualEffectView"]) {
-        NSMutableArray<NSView *> *views = [NSMutableArray array];
-        find_views(tab_bar, name, views);
-        for (NSView *v in views)
-            v.hidden = YES;
     }
+
+    if (_tabOverlay == nil) {
+        _tabOverlay = [[FootTabOverlay alloc] initWithFrame:tab_bar.bounds];
+        _tabOverlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    }
+    if (_tabOverlay.superview != tab_bar || tab_bar.subviews.lastObject != _tabOverlay) {
+        [_tabOverlay removeFromSuperview];
+        _tabOverlay.frame = tab_bar.bounds;
+        [tab_bar addSubview:_tabOverlay positioned:NSWindowAbove relativeTo:nil];
+    }
+
+    /* AppKit's new tab button (if shown) stays usable, right of the tabs */
+    NSView *new_tab = find_view(tab_bar, @"NSTabBarNewTabButton");
+    _tabOverlay.trailing = (new_tab != nil && !new_tab.hidden) ? NSWidth(new_tab.frame) : 0;
+
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    NSArray<NSWindow *> *windows = self.tabGroup.windows ?: @[self];
+    for (NSWindow *w in windows) {
+        NSString *t = w.tab.title.length > 0 ? w.tab.title : w.title;
+        [titles addObject:t ?: @""];
+    }
+    _tabOverlay.titles = titles;
+    NSUInteger selected = [windows indexOfObject:self.tabGroup.selectedWindow ?: self];
+    _tabOverlay.selected = selected == NSNotFound ? 0 : selected;
+    _tabOverlay.color = _titlebarColor;
+    _tabOverlay.needsDisplay = YES;
 }
 
 /* The titlebar has the terminal's background color, and appearance */
