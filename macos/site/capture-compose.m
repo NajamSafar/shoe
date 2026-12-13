@@ -26,6 +26,25 @@ ease_in_out(double t)
     return t < 0.5 ? 4.0 * t * t * t : 1.0 - pow(-2.0 * t + 2.0, 3.0) / 2.0;
 }
 
+/* Matches Shoe's exact split animation curve from macos/split-view.m: cubic-bezier(0.23, 1.0, 0.32, 1.0) */
+static double
+shoe_split_ease(double x)
+{
+    if (x <= 0.0) return 0.0;
+    if (x >= 1.0) return 1.0;
+    const double x1 = 0.23, y1 = 1.0, x2 = 0.32, y2 = 1.0;
+    double t = x;
+    for (int i = 0; i < 8; i++) {
+        double u = 1.0 - t;
+        double bx = 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t;
+        double dbx = 3.0 * u * u * x1 + 6.0 * u * t * (x2 - x1) + 3.0 * t * t * (1.0 - x2);
+        if (fabs(dbx) < 1e-6) break;
+        t = fmin(1.0, fmax(0.0, t - (bx - x) / dbx));
+    }
+    double u = 1.0 - t;
+    return 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t;
+}
+
 static double
 lerp(double a, double b, double t)
 {
@@ -121,9 +140,9 @@ draw_caption_pill(CGContextRef ctx, NSString *text, NSArray<NSString *> *keys, d
     const CGFloat padX = 28.0;
     const CGFloat textToKeys = keys.count > 0 ? 16.0 : 0.0;
     const CGFloat pillW = ceil(padX * 2.0 + textW + textToKeys + keysTotalW);
-    const CGFloat pillH = 62.0;
+    const CGFloat pillH = 58.0;
     const CGFloat pillX = floor((WIDTH - pillW) * 0.5);
-    const CGFloat pillY = 42.0;
+    const CGFloat pillY = 26.0;
     const CGRect pillRect = CGRectMake(pillX, pillY, pillW, pillH);
     CGPathRef pillPath = CGPathCreateWithRoundedRect(pillRect, pillH * 0.5, pillH * 0.5, NULL);
 
@@ -306,7 +325,95 @@ draw_detached_card(CGContextRef ctx, NSDictionary *overlay, double alpha)
 }
 
 static void
+draw_window_transition(CGContextRef ctx, CGImageRef fromImg, CGImageRef toImg,
+                       CGRect drawRect, NSString *transition, double rawT)
+{
+    if (fromImg == NULL || transition == nil || transition.length == 0) {
+        CGContextDrawImage(ctx, drawRect, toImg);
+        return;
+    }
+
+    if ([transition isEqualToString:@"crossfade"]) {
+        double p = ease_in_out(rawT);
+        CGContextDrawImage(ctx, drawRect, fromImg);
+        CGContextSaveGState(ctx);
+        CGContextSetAlpha(ctx, p);
+        CGContextDrawImage(ctx, drawRect, toImg);
+        CGContextRestoreGState(ctx);
+        return;
+    }
+
+    /* Flush edge-to-edge 1:1 window transition (HTML video frame provides outer corner radius) */
+    const double scale = drawRect.size.width / 960.0;
+    const CGFloat titleH = 38.0 * scale;
+    const CGFloat contentTop = CGRectGetMaxY(drawRect) - titleH;
+    const CGFloat contentY = CGRectGetMinY(drawRect);
+    const CGFloat contentH = drawRect.size.height - titleH;
+
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx, drawRect);
+
+    /* Base: draw previous window (titlebar + existing panes) */
+    CGContextDrawImage(ctx, drawRect, fromImg);
+
+    double p = shoe_split_ease(rawT);
+
+    if ([transition isEqualToString:@"splitRight"]) {
+        /* Divider glides smoothly from right edge (1.0) to center (0.5).
+         * Left of divX stays fromImg (full-width single pane, zero ghosting);
+         * right of divX slides the new right pane cleanly in from the right edge. */
+        const CGFloat divX = CGRectGetMinX(drawRect) + drawRect.size.width * (1.0 - 0.5 * p);
+        const CGFloat rightW = CGRectGetMaxX(drawRect) - divX;
+
+        if (rightW > 0.5) {
+            CGContextSaveGState(ctx);
+            CGContextClipToRect(ctx, CGRectMake(divX, contentY, rightW, contentH));
+            CGContextSetRGBFillColor(ctx, 0.039, 0.039, 0.039, 1.0);
+            CGContextFillRect(ctx, CGRectMake(divX, contentY, rightW, contentH));
+            CGContextSetAlpha(ctx, 0.35 + 0.65 * p);
+            CGFloat shiftX = divX - (CGRectGetMinX(drawRect) + drawRect.size.width * 0.5);
+            CGRect shifted = CGRectOffset(drawRect, shiftX, 0);
+            CGContextDrawImage(ctx, shifted, toImg);
+            CGContextRestoreGState(ctx);
+        }
+
+        /* Crisp gliding vertical divider line */
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.16);
+        CGContextFillRect(ctx, CGRectMake(divX - 1.0, contentY, 2.0, contentH));
+    } else if ([transition isEqualToString:@"splitDownRight"]) {
+        /* Right half only: horizontal divider glides smoothly up from bottom (0.0) to middle (0.5).
+         * Above divY stays fromImg (full-height right pane, zero ghosting);
+         * below divY slides the new bottom-right pane cleanly up from the bottom edge. */
+        const CGFloat halfX = CGRectGetMinX(drawRect) + drawRect.size.width * 0.5;
+        const CGFloat halfW = drawRect.size.width * 0.5;
+        const CGFloat divY = contentY + contentH * (0.5 * p);
+        const CGFloat bottomH = divY - contentY;
+
+        if (bottomH > 0.5) {
+            CGContextSaveGState(ctx);
+            CGContextClipToRect(ctx, CGRectMake(halfX, contentY, halfW, bottomH));
+            CGContextSetRGBFillColor(ctx, 0.039, 0.039, 0.039, 1.0);
+            CGContextFillRect(ctx, CGRectMake(halfX, contentY, halfW, bottomH));
+            CGContextSetAlpha(ctx, 0.35 + 0.65 * p);
+            CGFloat shiftY = divY - (contentY + contentH * 0.5);
+            CGRect shifted = CGRectOffset(drawRect, 0, shiftY);
+            CGContextDrawImage(ctx, shifted, toImg);
+            CGContextRestoreGState(ctx);
+        }
+
+        /* Crisp gliding horizontal divider line */
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.16);
+        CGContextFillRect(ctx, CGRectMake(halfX, divY - 1.0, halfW, 2.0));
+    } else {
+        CGContextDrawImage(ctx, drawRect, toImg);
+    }
+
+    CGContextRestoreGState(ctx);
+}
+
+static void
 render_frame(CGContextRef ctx, CGColorSpaceRef cs, CGImageRef img,
+             CGImageRef fromImg, NSString *transition, double rawT,
              double winAlpha, double zoom, double focusX, double focusY,
              NSString *caption, NSArray<NSString *> *keys, double capAlpha,
              NSDictionary *overlay, double overlayAlpha)
@@ -317,18 +424,13 @@ render_frame(CGContextRef ctx, CGColorSpaceRef cs, CGImageRef img,
         const double imgW = (double)CGImageGetWidth(img);
         const double imgH = (double)CGImageGetHeight(img);
 
-        /* Base fit inside studio stage leaving room below for the caption pill */
-        const double maxW = 1660.0;
-        const double maxH = 870.0;
-        const double baseScale = fmin(maxW / imgW, maxH / imgH);
+        /* Edge-to-edge 1:1 unscaled fit inside 1920x1080 (when captured at 960x540@2x = 1920x1080) */
+        const double baseScale = fmin((double)WIDTH / imgW, (double)HEIGHT / imgH);
         const double baseW = imgW * baseScale;
         const double baseH = imgH * baseScale;
         const double baseX = (WIDTH - baseW) * 0.5;
-        const double baseY = 148.0 + (maxH - baseH) * 0.5;
+        const double baseY = (HEIGHT - baseH) * 0.5;
 
-        /* Smooth C1-continuous camera zoom/pan around (focusX, focusY).
-         * At zoom == 1.0, panWeight == 0 so drawRect equals (baseX, baseY, baseW, baseH)
-         * identically for every focus point, eliminating any discontinuity on arrival. */
         const double w = baseW * zoom;
         const double h = baseH * zoom;
         const double anchorX = baseX + baseW * focusX;
@@ -344,15 +446,11 @@ render_frame(CGContextRef ctx, CGColorSpaceRef cs, CGImageRef img,
         CGContextSaveGState(ctx);
         CGContextSetAlpha(ctx, winAlpha);
         CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-
-        /* Realistic macOS window drop shadow on the dark studio backdrop */
-        CGContextSaveGState(ctx);
-        CGColorRef shadow = CGColorCreateSRGB(0.0, 0.0, 0.0, 0.62);
-        CGContextSetShadowWithColor(ctx, CGSizeMake(0, -18), 46.0, shadow);
-        CGColorRelease(shadow);
-        CGContextDrawImage(ctx, drawRect, img);
-        CGContextRestoreGState(ctx);
-
+        if (fromImg != NULL && transition != nil && transition.length > 0) {
+            draw_window_transition(ctx, fromImg, img, drawRect, transition, rawT);
+        } else {
+            CGContextDrawImage(ctx, drawRect, img);
+        }
         CGContextRestoreGState(ctx);
     }
 
@@ -406,13 +504,15 @@ main(int argc, const char **argv)
             NSDictionary *seg = segments[(NSUInteger)segIdx];
             double et = ease_in_out(t);
             CGImageRef img = load_png(seg[@"image"], cache);
+            CGImageRef fromImg = load_png(seg[@"fromImage"], cache);
+            NSString *transition = [seg[@"transition"] isKindOfClass:[NSString class]] ? seg[@"transition"] : nil;
             double z0 = seg[@"zoom0"] ? [seg[@"zoom0"] doubleValue] : 1.0;
             double z1 = seg[@"zoom1"] ? [seg[@"zoom1"] doubleValue] : z0;
             double fx = seg[@"focusX"] ? [seg[@"focusX"] doubleValue] : 0.5;
             double fy = seg[@"focusY"] ? [seg[@"focusY"] doubleValue] : 0.5;
             double a0 = seg[@"alpha0"] ? [seg[@"alpha0"] doubleValue] : 1.0;
             double a1 = seg[@"alpha1"] ? [seg[@"alpha1"] doubleValue] : a0;
-            render_frame(ctx, cs, img, lerp(a0, a1, et), lerp(z0, z1, et), fx, fy,
+            render_frame(ctx, cs, img, NULL, nil, 1.0, lerp(a0, a1, et), lerp(z0, z1, et), fx, fy,
                          seg[@"caption"], seg[@"keys"], 1.0, nil, 0.0);
             CGImageRef cg = CGBitmapContextCreateImage(ctx);
             NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:cg];
@@ -431,6 +531,8 @@ main(int argc, const char **argv)
             if (frames <= 0)
                 continue;
             CGImageRef img = load_png(seg[@"image"], cache);
+            CGImageRef fromImg = load_png(seg[@"fromImage"], cache);
+            NSString *transition = [seg[@"transition"] isKindOfClass:[NSString class]] ? seg[@"transition"] : nil;
             double z0 = seg[@"zoom0"] ? [seg[@"zoom0"] doubleValue] : 1.0;
             double z1 = seg[@"zoom1"] ? [seg[@"zoom1"] doubleValue] : z0;
             double fx0 = seg[@"focusX0"] ? [seg[@"focusX0"] doubleValue]
@@ -454,6 +556,7 @@ main(int argc, const char **argv)
                 double et = ease_in_out(t);
                 render_frame(
                     ctx, cs, img,
+                    fromImg, transition, t,
                     lerp(a0, a1, et),
                     lerp(z0, z1, et),
                     lerp(fx0, fx1, et),

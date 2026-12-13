@@ -34,6 +34,10 @@ TIMEOUT = 60
 WIN_W = 1150
 WIN_H = 630
 
+# Exact 1:1 1080p Retina capture for demo.mp4: 960x540 logical pt @ 2x -> 1920x1080 unscaled
+DEMO_W = 960
+DEMO_H = 540
+
 # ANSI helpers for crisp terminal scenes
 DIM = "\033[2m"
 BOLD = "\033[1m"
@@ -110,11 +114,13 @@ class ShoeSession:
 
     def __init__(self, shoe: Path, driver: Path, tmp: Path, *,
                  persistent: bool = False, titlebar_style: str = "tabs",
-                 font_size: float = 13.5):
+                 font_size: float = 13.5, win_w: int = WIN_W, win_h: int = WIN_H):
         self.shoe = shoe
         self.driver = driver
         self.tmp = tmp
         self.persistent = persistent
+        self.win_w = win_w
+        self.win_h = win_h
         self.cap_dir = tmp / "cap"
         self.cap_dir.mkdir(parents=True, exist_ok=True)
         self.ctrl_sock = tmp / "control.sock"
@@ -197,7 +203,7 @@ class ShoeSession:
             time.sleep(0.05)
 
         self.cmd("activate")
-        self.cmd(f"frame {WIN_W} {WIN_H}")
+        self.cmd(f"frame {self.win_w} {self.win_h}")
         time.sleep(0.25)
 
     def cmd(self, text: str):
@@ -473,7 +479,11 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
     storyboard = []
     poster_segment_index = None
 
-    sess = ShoeSession(shoe, driver, work, persistent=True, titlebar_style="tabs")
+    sess = ShoeSession(
+        shoe, driver, work,
+        persistent=True, titlebar_style="tabs",
+        font_size=12.0, win_w=DEMO_W, win_h=DEMO_H,
+    )
     try:
         # ---- Scene 1: Native splits (Cmd+D, Shift+Cmd+D) ----
         print("  scene 1/4: native splits")
@@ -489,8 +499,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
 
         img_s1_a = next_frame(sess)
         storyboard.append({
-            "image": img_s1_a, "frames": 85,
-            "zoom0": 1.0, "zoom1": 1.0,
+            "image": img_s1_a, "frames": 132,
             "caption": "Native splits that glide into place.", "keys": ["⌘", "D"],
             "capAlpha0": 0.0, "capAlpha1": 1.0,
         })
@@ -506,10 +515,15 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             p1,
         )
         time.sleep(0.55)
+        sess.cmd("activate")
+        time.sleep(0.1)
         img_s1_b = next_frame(sess)
         storyboard.append({
-            "image": img_s1_b, "frames": 65,
-            "zoom0": 1.0, "zoom1": 1.0,
+            "fromImage": img_s1_a, "image": img_s1_b, "transition": "splitRight", "frames": 24,
+            "caption": "Native splits that glide into place.", "keys": ["⌘", "D"],
+        })
+        storyboard.append({
+            "image": img_s1_b, "frames": 110,
             "caption": "Native splits that glide into place.", "keys": ["⌘", "D"],
         })
 
@@ -524,11 +538,16 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             p2,
         )
         time.sleep(0.55)
+        sess.cmd("activate")
+        time.sleep(0.1)
         img_s1_c = next_frame(sess)
+        storyboard.append({
+            "fromImage": img_s1_b, "image": img_s1_c, "transition": "splitDownRight", "frames": 24,
+            "caption": "Native splits that glide into place.", "keys": ["⇧", "⌘", "D"],
+        })
         poster_segment_index = len(storyboard)
         storyboard.append({
-            "image": img_s1_c, "frames": 100,
-            "zoom0": 1.0, "zoom1": 1.0,
+            "image": img_s1_c, "frames": 156,
             "caption": "Native splits that glide into place.", "keys": ["⇧", "⌘", "D"],
         })
 
@@ -541,8 +560,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         for i in range(4):
             img_tick = next_frame(sess)
             storyboard.append({
-                "image": img_tick, "frames": 24,
-                "zoom0": 1.0, "zoom1": 1.0,
+                "image": img_tick, "frames": 48,
                 "caption": "Start a job, then quit Shoe.", "keys": ["⌘", "Q"],
             })
             time.sleep(0.45)
@@ -550,7 +568,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         # Fade out as Shoe quits (real Cmd+Q!)
         img_before_quit = next_frame(sess)
         storyboard.append({
-            "image": img_before_quit, "frames": 22,
+            "image": img_before_quit, "frames": 30,
             "alpha0": 1.0, "alpha1": 0.0,
             "caption": "Start a job, then quit Shoe.", "keys": ["⌘", "Q"],
         })
@@ -559,7 +577,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         # Show clear detached shoed status card while shoed keeps the real job ticking!
         time.sleep(1.5)
         storyboard.append({
-            "image": None, "frames": 18,
+            "image": None, "frames": 24,
             "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
             "capAlpha0": 1.0, "capAlpha1": 1.0,
             "overlay": {
@@ -570,7 +588,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             },
         })
         storyboard.append({
-            "image": None, "frames": 24,
+            "image": None, "frames": 54,
             "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
             "overlay": {
                 "eyebrow": "Shoe quit · ⌘Q",
@@ -580,7 +598,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             },
         })
         storyboard.append({
-            "image": None, "frames": 24,
+            "image": None, "frames": 54,
             "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
             "overlay": {
                 "eyebrow": "Shoe quit · ⌘Q",
@@ -590,7 +608,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             },
         })
         storyboard.append({
-            "image": None, "frames": 16,
+            "image": None, "frames": 24,
             "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
             "overlay": {
                 "eyebrow": "Shoe quit · ⌘Q",
@@ -604,20 +622,20 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         sess.launch()
         time.sleep(0.45)
         sess.cmd("activate")
-        sess.cmd(f"frame {WIN_W} {WIN_H}")
+        sess.cmd(f"frame {DEMO_W} {DEMO_H}")
         time.sleep(0.2)
         img_reopen_0 = next_frame(sess)
         storyboard.append({
-            "image": img_reopen_0, "frames": 26,
+            "image": img_reopen_0, "frames": 32,
             "alpha0": 0.0, "alpha1": 1.0,
-            "caption": "Reopen. Your job never stopped.", "keys": [],
+            "caption": "Reopen Shoe. Your job never stopped.", "keys": [],
         })
         for i in range(4):
             time.sleep(0.45)
             img_reopen = next_frame(sess)
             storyboard.append({
-                "image": img_reopen, "frames": 24,
-                "caption": "Reopen. Your job never stopped.", "keys": [],
+                "image": img_reopen, "frames": 42,
+                "caption": "Reopen Shoe. Your job never stopped.", "keys": [],
             })
 
         # ---- Scene 3: Status badge & Fuzzy Terminal Switcher (Cmd+P) ----
@@ -656,27 +674,24 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         sess.at("status", f"--id={t_err}", "error", "1 test failed")
         time.sleep(0.35)
 
-        # Show titlebar badge dot calmly at 1.0x before opening Switcher
+        # Give the viewer calm time to notice the tab badges and titlebar corner dot
         img_badge = next_frame(sess)
         storyboard.append({
-            "image": img_badge, "frames": 60,
-            "zoom0": 1.0, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.28,
-            "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
+            "image": img_badge, "frames": 138,
+            "caption": "Waiting and failed tabs light up in the titlebar.", "keys": [],
         })
 
-        # Open Fuzzy Switcher: single smooth zoom 1.0 -> 1.12 at fixed focus, then hold steady while typing
+        # Open Fuzzy Switcher at steady 1.0x with smooth panel fade-in
         sess.cmd("switcher")
         time.sleep(0.25)
         img_sw_open = next_frame(sess)
         storyboard.append({
-            "image": img_sw_open, "frames": 55,
-            "zoom0": 1.0, "zoom1": 1.12, "focusX": 0.50, "focusY": 0.28,
-            "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
+            "fromImage": img_badge, "image": img_sw_open, "transition": "crossfade", "frames": 10,
+            "caption": "Fuzzy-switch any split, tab, or waiting agent.", "keys": ["⌘", "P"],
         })
         storyboard.append({
-            "image": img_sw_open, "frames": 25,
-            "zoom0": 1.12, "zoom1": 1.12, "focusX": 0.50, "focusY": 0.28,
-            "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
+            "image": img_sw_open, "frames": 140,
+            "caption": "Fuzzy-switch any split, tab, or waiting agent.", "keys": ["⌘", "P"],
         })
 
         typed = ""
@@ -686,25 +701,23 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             time.sleep(0.08)
             img_ch = next_frame(sess)
             storyboard.append({
-                "image": img_ch, "frames": 9,
-                "zoom0": 1.12, "zoom1": 1.12, "focusX": 0.50, "focusY": 0.28,
-                "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
+                "image": img_ch, "frames": 14,
+                "caption": "Fuzzy-switch any split, tab, or waiting agent.", "keys": ["⌘", "P"],
             })
 
-        # Hold filtered result, then jump to tab and smoothly return to 1.0x at the same focus
-        storyboard[-1]["frames"] = 45
+        # Hold filtered result long enough to read, then jump to the waiting tab
+        storyboard[-1]["frames"] = 84
+        img_last_sw = storyboard[-1]["image"]
         sess.cmd("switcherConfirm")
         time.sleep(0.3)
         img_jumped = next_frame(sess)
         storyboard.append({
-            "image": img_jumped, "frames": 50,
-            "zoom0": 1.12, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.28,
-            "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
+            "fromImage": img_last_sw, "image": img_jumped, "transition": "crossfade", "frames": 10,
+            "caption": "Jump straight to the agent waiting on you.", "keys": ["↩"],
         })
         storyboard.append({
-            "image": img_jumped, "frames": 35,
-            "zoom0": 1.0, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.28,
-            "caption": "Jump to any split, tab, or waiting agent.", "keys": ["⌘", "P"],
+            "image": img_jumped, "frames": 126,
+            "caption": "Jump straight to the agent waiting on you.", "keys": ["↩"],
         })
 
         # ---- Scene 4: Command Palette (Shift+Cmd+P) ----
@@ -712,13 +725,17 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         sess.cmd("selectTab 0")
         sess.cmd("activate")
         time.sleep(0.25)
+        img_back = next_frame(sess)
         sess.cmd("palette")
         time.sleep(0.25)
         img_pal = next_frame(sess)
         storyboard.append({
-            "image": img_pal, "frames": 50,
-            "zoom0": 1.0, "zoom1": 1.10, "focusX": 0.50, "focusY": 0.30,
-            "caption": "Every command, one palette.", "keys": ["⇧", "⌘", "P"],
+            "fromImage": img_back, "image": img_pal, "transition": "crossfade", "frames": 10,
+            "caption": "Every setting, theme, and command in one palette.", "keys": ["⇧", "⌘", "P"],
+        })
+        storyboard.append({
+            "image": img_pal, "frames": 90,
+            "caption": "Every setting, theme, and command in one palette.", "keys": ["⇧", "⌘", "P"],
         })
 
         typed = ""
@@ -728,25 +745,27 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             time.sleep(0.08)
             img_ch = next_frame(sess)
             storyboard.append({
-                "image": img_ch, "frames": 9,
-                "zoom0": 1.10, "zoom1": 1.10, "focusX": 0.50, "focusY": 0.30,
-                "caption": "Every command, one palette.", "keys": ["⇧", "⌘", "P"],
+                "image": img_ch, "frames": 14,
+                "caption": "Every setting, theme, and command in one palette.", "keys": ["⇧", "⌘", "P"],
             })
-        storyboard[-1]["frames"] = 75
+        storyboard[-1]["frames"] = 132
+        img_last_pal = storyboard[-1]["image"]
 
-        # Smooth pull back to 1.0x at the exact same focus (0.50, 0.30), then hold cleanly
+        # Close palette cleanly to end calmly on the 3-split workspace before looping
         sess.cmd("panelClose")
         time.sleep(0.2)
         img_end = next_frame(sess)
         storyboard.append({
-            "image": img_end, "frames": 45,
-            "zoom0": 1.10, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.30,
-            "caption": "Every command, one palette.", "keys": ["⇧", "⌘", "P"],
+            "fromImage": img_last_pal, "image": img_end, "transition": "crossfade", "frames": 10,
+            "caption": "Every setting, theme, and command in one palette.", "keys": ["⇧", "⌘", "P"],
+        })
+        storyboard.append({
+            "image": img_end, "frames": 42,
+            "caption": "Every setting, theme, and command in one palette.", "keys": ["⇧", "⌘", "P"],
             "capAlpha0": 1.0, "capAlpha1": 0.0,
         })
         storyboard.append({
-            "image": img_end, "frames": 25,
-            "zoom0": 1.0, "zoom1": 1.0, "focusX": 0.50, "focusY": 0.30,
+            "image": img_end, "frames": 36,
             "caption": "", "keys": [],
             "capAlpha0": 0.0, "capAlpha1": 0.0,
         })

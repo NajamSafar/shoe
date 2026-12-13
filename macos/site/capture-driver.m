@@ -193,19 +193,23 @@ capture_window(NSWindow *win, NSString *outPath, BOOL padded)
         CGContextRestoreGState(ctx);
     }
 
-    /* Draw main window clipped to macOS rounded corners */
+    /* Draw main window: rounded + rim for standalone screenshots, flush 1:1 edge-to-edge for video */
     CGContextSaveGState(ctx);
-    CGContextAddPath(ctx, winClip);
-    CGContextClip(ctx);
+    if (padded) {
+        CGContextAddPath(ctx, winClip);
+        CGContextClip(ctx);
+    }
     CGContextDrawImage(ctx, winRect, winRep.CGImage);
 
-    /* Subtle macOS window hairline rim */
-    CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.13);
-    CGContextSetLineWidth(ctx, 1.0);
-    CGPathRef rimPath = rounded_rect_path(CGRectInset(winRect, 0.5, 0.5), winRadius - 0.5);
-    CGContextAddPath(ctx, rimPath);
-    CGContextStrokePath(ctx);
-    CGPathRelease(rimPath);
+    if (padded) {
+        /* Subtle macOS window hairline rim */
+        CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.13);
+        CGContextSetLineWidth(ctx, 1.0);
+        CGPathRef rimPath = rounded_rect_path(CGRectInset(winRect, 0.5, 0.5), winRadius - 0.5);
+        CGContextAddPath(ctx, rimPath);
+        CGContextStrokePath(ctx);
+        CGPathRelease(rimPath);
+    }
     CGContextRestoreGState(ctx);
     CGPathRelease(winClip);
 
