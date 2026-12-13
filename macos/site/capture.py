@@ -568,60 +568,24 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             })
             time.sleep(0.45)
 
-        # Fade out as Shoe quits (real Cmd+Q!)
+        # Fade/shrink Shoe cleanly onto the NASA desktop wallpaper (real Cmd+Q!)
         img_before_quit = next_frame(sess)
         storyboard.append({
-            "image": img_before_quit, "frames": 30,
+            "image": img_before_quit, "frames": 28,
+            "zoom0": 1.0, "zoom1": 0.96,
             "alpha0": 1.0, "alpha1": 0.0,
             "caption": "Start a job, then quit Shoe.", "keys": ["⌘", "Q"],
         })
 
         sess.quit_shoe()
-        # Show clear detached shoed status card while shoed keeps the real job ticking!
+        # Calm view of the clean NASA Artemis II desktop while shoed keeps the real job ticking
         time.sleep(1.5)
         storyboard.append({
-            "image": None, "frames": 24,
-            "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
-            "capAlpha0": 1.0, "capAlpha1": 1.0,
-            "overlay": {
-                "eyebrow": "Shoe quit · ⌘Q",
-                "status": "shoed · 3 sessions alive",
-                "detail": "✓ job #05  running in background",
-                "alpha0": 0.0, "alpha1": 1.0,
-            },
-        })
-        storyboard.append({
-            "image": None, "frames": 54,
-            "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
-            "overlay": {
-                "eyebrow": "Shoe quit · ⌘Q",
-                "status": "shoed · 3 sessions alive",
-                "detail": "✓ job #06  running in background",
-                "alpha0": 1.0, "alpha1": 1.0,
-            },
-        })
-        storyboard.append({
-            "image": None, "frames": 54,
-            "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
-            "overlay": {
-                "eyebrow": "Shoe quit · ⌘Q",
-                "status": "shoed · 3 sessions alive",
-                "detail": "✓ job #07  running in background",
-                "alpha0": 1.0, "alpha1": 1.0,
-            },
-        })
-        storyboard.append({
-            "image": None, "frames": 24,
-            "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
-            "overlay": {
-                "eyebrow": "Shoe quit · ⌘Q",
-                "status": "shoed · 3 sessions alive",
-                "detail": "✓ job #08  running in background",
-                "alpha0": 1.0, "alpha1": 0.0,
-            },
+            "image": None, "frames": 150,
+            "caption": "Shoe is quit. Sessions keep running in the background.", "keys": [],
         })
 
-        # Reopen Shoe attached to the SAME shoed socket!
+        # Reopen Shoe smoothly over the wallpaper attached to the SAME shoed socket!
         sess.launch()
         time.sleep(0.45)
         sess.cmd("activate")
@@ -629,7 +593,8 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         time.sleep(0.2)
         img_reopen_0 = next_frame(sess)
         storyboard.append({
-            "image": img_reopen_0, "frames": 32,
+            "image": img_reopen_0, "frames": 28,
+            "zoom0": 0.96, "zoom1": 1.0,
             "alpha0": 0.0, "alpha1": 1.0,
             "caption": "Reopen Shoe. Your job never stopped.", "keys": [],
         })
@@ -803,8 +768,10 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
     # Render poster frame (demo.webp) at exact 1:1 Retina dimensions
     poster_png = work / "poster.png"
     size_arg = f"{DEMO_PX_W}x{DEMO_PX_H}"
+    bg_path = SITE / "demo-bg.jpg"
+    bg_args = ["--bg", str(bg_path)] if bg_path.is_file() else []
     subprocess.run(
-        [str(composer), str(story_path), "--size", size_arg,
+        [str(composer), str(story_path), "--size", size_arg, *bg_args,
          "--poster", str(poster_png), str(poster_segment_index), "1.0"],
         check=True,
     )
@@ -818,7 +785,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
     print(f"  encoding {total_frames} frames ({total_frames / 60.0:.1f}s @ {size_arg} 60fps) -> macos/site/demo.mp4...")
 
     comp_proc = subprocess.Popen(
-        [str(composer), str(story_path), "--size", size_arg],
+        [str(composer), str(story_path), "--size", size_arg, *bg_args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )

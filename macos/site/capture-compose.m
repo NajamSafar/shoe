@@ -17,6 +17,7 @@
 
 static int WIDTH = 2304;
 static int HEIGHT = 1296;
+static CGImageRef BG_IMAGE = NULL;
 
 static double
 ease_in_out(double t)
@@ -78,24 +79,33 @@ load_png(id pathObj, NSMutableDictionary<NSString *, id> *cache)
     return NULL;
 }
 
+static CGImageRef
+load_image_file(NSString *path)
+{
+    if (path == nil || path.length == 0)
+        return NULL;
+    NSImage *nsImg = [[NSImage alloc] initWithContentsOfFile:path];
+    if (nsImg == nil)
+        return NULL;
+    NSRect r = NSMakeRect(0, 0, nsImg.size.width, nsImg.size.height);
+    CGImageRef cg = [nsImg CGImageForProposedRect:&r context:nil hints:nil];
+    if (cg != NULL)
+        CGImageRetain(cg);
+    return cg;
+}
+
 static void
 draw_backdrop(CGContextRef ctx, CGColorSpaceRef cs)
 {
-    CGContextSetRGBFillColor(ctx, 0.075, 0.075, 0.086, 1.0);
-    CGContextFillRect(ctx, CGRectMake(0, 0, WIDTH, HEIGHT));
+    if (BG_IMAGE != NULL) {
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+        CGContextDrawImage(ctx, CGRectMake(0, 0, WIDTH, HEIGHT), BG_IMAGE);
+        return;
+    }
 
-    const CGFloat locs[3] = {0.0, 0.55, 1.0};
-    const CGFloat comps[12] = {
-        0.135, 0.135, 0.155, 1.0,
-        0.095, 0.095, 0.108, 1.0,
-        0.065, 0.065, 0.074, 1.0,
-    };
-    CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 3);
-    CGPoint center = CGPointMake(WIDTH * 0.5, HEIGHT * 0.62);
-    CGContextDrawRadialGradient(
-        ctx, grad, center, 0.0, center, WIDTH * 0.72,
-        kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
-    CGGradientRelease(grad);
+    (void)cs;
+    CGContextSetRGBFillColor(ctx, 0.04, 0.04, 0.045, 1.0);
+    CGContextFillRect(ctx, CGRectMake(0, 0, WIDTH, HEIGHT));
 }
 
 static CTLineRef
@@ -120,54 +130,54 @@ draw_caption_pill(CGContextRef ctx, NSString *text, NSArray<NSString *> *keys, d
     CGContextSaveGState(ctx);
     CGContextSetAlpha(ctx, alpha);
 
-    CTLineRef textLine = create_line(text, 24.0, NSFontWeightMedium, 0.96);
+    CTLineRef textLine = create_line(text, 34.0, NSFontWeightMedium, 0.96);
     CGFloat textAscent = 0, textDescent = 0, textLeading = 0;
     double textW = CTLineGetTypographicBounds(textLine, &textAscent, &textDescent, &textLeading);
 
     NSMutableArray<NSNumber *> *keyWidths = [NSMutableArray array];
     CGFloat keysTotalW = 0;
-    const CGFloat keyH = 34.0;
-    const CGFloat keyGap = 8.0;
+    const CGFloat keyH = 46.0;
+    const CGFloat keyGap = 10.0;
     for (NSUInteger i = 0; i < keys.count; i++) {
-        CTLineRef kl = create_line(keys[i], 19.0, NSFontWeightMedium, 0.92);
+        CTLineRef kl = create_line(keys[i], 26.0, NSFontWeightMedium, 0.94);
         double kw = CTLineGetTypographicBounds(kl, NULL, NULL, NULL);
         CFRelease(kl);
-        CGFloat boxW = fmax(34.0, ceil(kw) + 18.0);
+        CGFloat boxW = fmax(46.0, ceil(kw) + 22.0);
         [keyWidths addObject:@(boxW)];
         keysTotalW += boxW + (i > 0 ? keyGap : 0.0);
     }
 
-    const CGFloat padX = 28.0;
-    const CGFloat textToKeys = keys.count > 0 ? 16.0 : 0.0;
+    const CGFloat padX = 34.0;
+    const CGFloat textToKeys = keys.count > 0 ? 20.0 : 0.0;
     const CGFloat pillW = ceil(padX * 2.0 + textW + textToKeys + keysTotalW);
-    const CGFloat pillH = 58.0;
+    const CGFloat pillH = 80.0;
     const CGFloat pillX = floor((WIDTH - pillW) * 0.5);
-    const CGFloat pillY = 26.0;
+    const CGFloat pillY = 38.0;
     const CGRect pillRect = CGRectMake(pillX, pillY, pillW, pillH);
     CGPathRef pillPath = CGPathCreateWithRoundedRect(pillRect, pillH * 0.5, pillH * 0.5, NULL);
 
     /* Pill drop shadow + dark glass fill */
     CGContextSaveGState(ctx);
-    CGColorRef shadow = CGColorCreateSRGB(0.0, 0.0, 0.0, 0.55);
-    CGContextSetShadowWithColor(ctx, CGSizeMake(0, -8), 24.0, shadow);
+    CGColorRef shadow = CGColorCreateSRGB(0.0, 0.0, 0.0, 0.62);
+    CGContextSetShadowWithColor(ctx, CGSizeMake(0, -10), 28.0, shadow);
     CGColorRelease(shadow);
-    CGContextSetRGBFillColor(ctx, 0.095, 0.095, 0.108, 0.92);
+    CGContextSetRGBFillColor(ctx, 0.075, 0.075, 0.088, 0.92);
     CGContextAddPath(ctx, pillPath);
     CGContextFillPath(ctx);
     CGContextRestoreGState(ctx);
 
     /* Crisp pill rim */
-    CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.15);
-    CGContextSetLineWidth(ctx, 1.2);
+    CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.18);
+    CGContextSetLineWidth(ctx, 1.5);
     CGPathRef rimPath = CGPathCreateWithRoundedRect(
-        CGRectInset(pillRect, 0.6, 0.6), pillH * 0.5 - 0.6, pillH * 0.5 - 0.6, NULL);
+        CGRectInset(pillRect, 0.75, 0.75), pillH * 0.5 - 0.75, pillH * 0.5 - 0.75, NULL);
     CGContextAddPath(ctx, rimPath);
     CGContextStrokePath(ctx);
     CGPathRelease(rimPath);
     CGPathRelease(pillPath);
 
     /* Caption text: optically centered by cap height so descenders never shift baseline */
-    NSFont *capFont = [NSFont systemFontOfSize:24.0 weight:NSFontWeightMedium];
+    NSFont *capFont = [NSFont systemFontOfSize:34.0 weight:NSFontWeightMedium];
     CGFloat baselineY = pillY + (pillH - capFont.capHeight) * 0.5;
     CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
     CGContextSetTextPosition(ctx, pillX + padX, baselineY);
@@ -180,17 +190,17 @@ draw_caption_pill(CGContextRef ctx, NSString *text, NSArray<NSString *> *keys, d
     for (NSUInteger i = 0; i < keys.count; i++) {
         CGFloat boxW = keyWidths[i].doubleValue;
         CGRect kr = CGRectMake(kx, ky, boxW, keyH);
-        CGPathRef kp = CGPathCreateWithRoundedRect(kr, 8.0, 8.0, NULL);
-        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.08);
+        CGPathRef kp = CGPathCreateWithRoundedRect(kr, 10.0, 10.0, NULL);
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.09);
         CGContextAddPath(ctx, kp);
         CGContextFillPath(ctx);
-        CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.20);
-        CGContextSetLineWidth(ctx, 1.0);
+        CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.22);
+        CGContextSetLineWidth(ctx, 1.25);
         CGContextAddPath(ctx, kp);
         CGContextStrokePath(ctx);
         CGPathRelease(kp);
 
-        CTLineRef kl = create_line(keys[i], 19.0, NSFontWeightMedium, 0.94);
+        CTLineRef kl = create_line(keys[i], 26.0, NSFontWeightMedium, 0.95);
         CGRect gb = CTLineGetBoundsWithOptions(kl, kCTLineBoundsUseGlyphPathBounds);
         CGFloat kbase = ky + (keyH - gb.size.height) * 0.5 - gb.origin.y;
         CGFloat kxDraw = kx + (boxW - gb.size.width) * 0.5 - gb.origin.x;
@@ -448,6 +458,18 @@ render_frame(CGContextRef ctx, CGColorSpaceRef cs, CGImageRef img,
         CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
         if (fromImg != NULL && transition != nil && transition.length > 0) {
             draw_window_transition(ctx, fromImg, img, drawRect, transition, rawT);
+        } else if (zoom < 0.999) {
+            /* Gentle macOS window corners + subtle rim while quitting/reopening over wallpaper */
+            CGFloat cr = 22.0;
+            CGPathRef wp = CGPathCreateWithRoundedRect(drawRect, cr, cr, NULL);
+            CGContextAddPath(ctx, wp);
+            CGContextClip(ctx);
+            CGContextDrawImage(ctx, drawRect, img);
+            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.14);
+            CGContextSetLineWidth(ctx, 2.0);
+            CGContextAddPath(ctx, wp);
+            CGContextStrokePath(ctx);
+            CGPathRelease(wp);
         } else {
             CGContextDrawImage(ctx, drawRect, img);
         }
@@ -463,7 +485,7 @@ main(int argc, const char **argv)
 {
     @autoreleasepool {
         if (argc < 2) {
-            fprintf(stderr, "usage: capture-compose <storyboard.json> [--size WxH] [--poster <out.png> <seg> <t>]\n");
+            fprintf(stderr, "usage: capture-compose <storyboard.json> [--size WxH] [--bg <img_path>] [--poster <out.png> <seg> <t>]\n");
             return 2;
         }
 
@@ -478,6 +500,8 @@ main(int argc, const char **argv)
                     WIDTH = w;
                     HEIGHT = h;
                 }
+            } else if (strcmp(argv[i], "--bg") == 0 && i + 1 < argc) {
+                BG_IMAGE = load_image_file(@(argv[++i]));
             } else if (strcmp(argv[i], "--poster") == 0 && i + 3 < argc) {
                 posterPath = @(argv[++i]);
                 posterSeg = atoi(argv[++i]);
