@@ -1,3 +1,4 @@
+#import <QuartzCore/QuartzCore.h>
 #import "app.h"
 #import "session-layout.h"
 #import "split-view.h"
@@ -107,6 +108,38 @@ find_superview(NSView *view, NSString *name)
             return it;
     }
     return nil;
+}
+
+
+/* Every view of the class named, below view (in order) */
+static void
+find_views(NSView *view, NSString *name, NSMutableArray<NSView *> *found)
+{
+    for (NSView *subview in view.subviews) {
+        if ([NSStringFromClass([subview class]) isEqualToString:name])
+            [found addObject:subview];
+        else
+            find_views(subview, name, found);
+    }
+}
+
+static void
+find_labels(NSView *view, NSMutableArray<NSTextField *> *found)
+{
+    for (NSView *subview in view.subviews) {
+        if ([subview isKindOfClass:[NSTextField class]])
+            [found addObject:(NSTextField *)subview];
+        find_labels(subview, found);
+    }
+}
+
+/* A shade of color: lighter on dark ones, darker on light ones */
+static NSColor *
+shade(NSColor *color, CGFloat amount)
+{
+    NSColor *c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    const BOOL light = .299 * c.redComponent + .587 * c.greenComponent + .114 * c.blueComponent > .5;
+    return [c blendedColorWithFraction:amount ofColor:light ? NSColor.blackColor : NSColor.whiteColor];
 }
 
 /* The window's title without tabs (in the toolbar): it takes no clicks */
@@ -760,6 +793,7 @@ find_superview(NSView *view, NSString *name)
                     [weak_self forgetTabBar];
                     perform_soon(^{
                         [weak_self setUpTabBar];
+                        [weak_self styleTabBar];
                     });
                 }];
 }
@@ -770,6 +804,77 @@ find_superview(NSView *view, NSString *name)
     if (@available(macOS 26, *))
         return 2;
     return 0;
+}
+
+/*
+ * Before macOS 26: a compact look (as iTerm2's Compact theme): flat tabs
+ * in the terminal's color, the selected one a shade apart, small titles,
+ * the others' dimmed. AppKit redraws its tabs anew (a new tab, another
+ * selected one), so this is done again then.
+ */
+- (void)styleTabBar
+{
+    if (@available(macOS 26, *))
+        return;
+    if (!_titlebarTabs || _titlebarColor == nil)
+        return;
+
+    NSView *titlebar = [self titlebarView];
+    NSView *tab_bar = titlebar != nil ? find_view(titlebar, @"NSTabBar") : nil;
+    if (tab_bar == nil)
+        return;
+
+    tab_bar.wantsLayer = YES;
+    tab_bar.layer.backgroundColor = _titlebarColor.CGColor;
+
+    NSMutableArray<NSView *> *buttons = [NSMutableArray array];
+    find_views(tab_bar, @"NSTabButton", buttons);
+
+    NSArray<NSWindow *> *windows = self.tabGroup.windows;
+    const NSUInteger selected = [windows indexOfObject:self.tabGroup.selectedWindow];
+
+    NSColor *selected_color = shade(_titlebarColor, .12);
+    NSColor *divider = shade(_titlebarColor, .2);
+
+    [buttons enumerateObjectsUsingBlock:^(NSView *button, NSUInteger i, BOOL *stop) {
+        const BOOL is_selected = i == selected;
+        button.wantsLayer = YES;
+        button.layer.backgroundColor = is_selected ? selected_color.CGColor : NSColor.clearColor.CGColor;
+        button.layer.borderWidth = 0;
+        button.layer.cornerRadius = 0;
+
+        /* A thin divider on the right, as iTerm2's */
+        CALayer *line = nil;
+        for (CALayer *sub in button.layer.sublayers)
+            if ([sub.name isEqualToString:@"shoe-divider"])
+                line = sub;
+        if (line == nil) {
+            line = [CALayer layer];
+            line.name = @"shoe-divider";
+            [button.layer addSublayer:line];
+        }
+        line.frame = NSMakeRect(NSWidth(button.bounds) - 1, 5, 1, MAX(0., NSHeight(button.bounds) - 10));
+        line.backgroundColor = divider.CGColor;
+        line.hidden = is_selected || i + 1 == buttons.count || i + 1 == selected;
+
+        NSMutableArray<NSTextField *> *labels = [NSMutableArray array];
+        find_labels(button, labels);
+        for (NSTextField *label in labels) {
+            if (label == _shortcut)
+                continue;
+            label.font = [NSFont systemFontOfSize:11.5
+                                           weight:is_selected ? NSFontWeightMedium : NSFontWeightRegular];
+            label.textColor = is_selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
+        }
+    }];
+
+    /* AppKit's own backgrounds and borders of the bar */
+    for (NSString *name in @[@"NSTabBarBackgroundView", @"NSTabBarDividerView", @"NSVisualEffectView"]) {
+        NSMutableArray<NSView *> *views = [NSMutableArray array];
+        find_views(tab_bar, name, views);
+        for (NSView *v in views)
+            v.hidden = YES;
+    }
 }
 
 /* The titlebar has the terminal's background color, and appearance */
@@ -816,8 +921,7 @@ find_superview(NSView *view, NSString *name)
     if (@available(macOS 26, *)) {
     } else {
         NSView *tab_bar = find_view(titlebar, @"NSTabBar");
-        tab_bar.wantsLayer = YES;
-        tab_bar.layer.backgroundColor = _titlebarColor.CGColor;
+        [self styleTabBar];
     }
 
     /* macOS 27: the tab bar's glass is less opaque (AppKit resets it, e.g. with a new tab) */
