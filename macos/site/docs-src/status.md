@@ -16,6 +16,8 @@ Long-running builds, tests, and coding agents often run in background tabs or ev
 - **Auto-clear on view:** As soon as a `done` or `error` terminal receives keyboard focus, Shoe marks it as seen and clears it (in `shoed` as well).
 - **Notifications when Shoe is quit:** Because status lives inside `shoed`, a detached session that finishes, fails, or blocks while `Shoe.app` is quit still delivers a macOS notification via `shoe @ --notify`.
 
+![Tab status badges, the titlebar switcher corner dot, and Fuzzy Terminal Switcher sorted by urgency](../../switcher.webp)
+
 ## Reporting status with `shoe @ status`
 
 Any script or coding agent can report status directly from the CLI:

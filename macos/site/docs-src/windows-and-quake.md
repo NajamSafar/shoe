@@ -26,6 +26,8 @@ Divide any tab into horizontal and vertical splits, locally or across [SSH Remot
 
 Split animations are enabled by default and can be toggled with `macos-split-animations=no`.
 
+![Three native Shoe splits running Helix, GitUI, and the Shoe banner](../../splits.webp)
+
 ## Switch Terminal
 
 Press <kbd>⌘P</kbd> (**Window › Switch Terminal**) to fuzzy-search and jump to any open window, tab, split, SSH Remote session, or the Quake terminal.
@@ -33,6 +35,8 @@ Press <kbd>⌘P</kbd> (**Window › Switch Terminal**) to fuzzy-search and jump 
 - **Matches everything at once:** Type part of a title, working directory, remote host name, running program, or status (`blocked`, `waiting`, `working`, `done`, `error`). Multi-word and fuzzy queries like `build claude` or `gmml` work out of the box.
 - **Urgent terminals first:** With an empty search field, terminals waiting for input, finished, or failed appear at the top with their status badge and message.
 - **Instant toggle & direct shortcuts:** When nothing is waiting, terminals are ordered by most recently used so <kbd>⌘P</kbd> followed by <kbd>↩</kbd> bounces directly back to your previous pane. Press <kbd>⌘1</kbd>–<kbd>⌘9</kbd> while the switcher is open to jump straight to any visible row.
+
+![Fuzzy Terminal Switcher (Cmd+P) with waiting and error tabs and the titlebar status dot](../../switcher.webp)
 
 ## Command Palette
 

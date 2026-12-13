@@ -307,6 +307,8 @@ def render_markdown(md: str, page: Page) -> tuple[str, list[Heading]]:
             return True
         if "|" in s and idx + 1 < n and is_table_separator(lines[idx + 1]):
             return True
+        if re.match(r"^!\[[^\]]*\]\([^)]+\)\s*$", st):
+            return True
         return False
 
     while i < n:
@@ -335,6 +337,27 @@ def render_markdown(md: str, page: Page) -> tuple[str, list[Heading]]:
                 f'<pre><code class="lang-{html.escape(lang or "text")}">{html.escape(code_raw)}</code></pre>'
                 "</div>"
             )
+            continue
+
+        # Standalone figure image: ![alt](src)
+        im = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$", stripped)
+        if im:
+            alt = im.group(1).strip()
+            src = im.group(2).strip()
+            srcset_attr = ""
+            if src.endswith(".webp"):
+                small_rel = src[:-5] + "-small.webp"
+                small_name = Path(small_rel).name
+                if (SITE_DIR / small_name).is_file():
+                    srcset_attr = f' srcset="{html.escape(small_rel)} 1x, {html.escape(src)} 2x"'
+            caption_html = f"<figcaption>{html.escape(alt)}</figcaption>" if alt else ""
+            out.append(
+                f'<figure class="doc-figure">'
+                f'<img src="{html.escape(src)}"{srcset_attr} alt="{html.escape(alt)}" loading="lazy" decoding="async">'
+                f"{caption_html}"
+                f"</figure>"
+            )
+            i += 1
             continue
 
         # Horizontal rule
@@ -1017,6 +1040,26 @@ body { font-size: 15px; line-height: 1.68; }
 }
 .callout-body > :last-child,
 .prose blockquote > :last-child { margin-bottom: 0; }
+
+.prose .doc-figure {
+  margin: 24px -16px 28px;
+}
+.prose .doc-figure img {
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+.prose .doc-figure figcaption {
+  margin-top: 8px;
+  padding: 0 16px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+  text-align: center;
+}
+@media (max-width: 720px) {
+  .prose .doc-figure { margin: 20px 0 24px; }
+  .prose .doc-figure figcaption { padding: 0; }
+}
 .callout-body p { font-size: 14px; color: var(--ink-2); }
 
 /* Minimal Pagination */

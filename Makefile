@@ -111,6 +111,10 @@ site: ## Build docs and serve the website (macos/site) at http://localhost:8000
 	python3 macos/site/build-docs.py
 	python3 -m http.server 8000 --bind 127.0.0.1 --directory macos/site
 
+.PHONY: media
+media: build ## Capture fresh screenshots and demo video (ARGS=splits|switcher|demo)
+	python3 macos/site/capture.py $(ARGS)
+
 .PHONY: help
 help: ## List the commands
 	@if [ -t 1 ] && [ -z "$$NO_COLOR" ]; then b='\033[1m'; d='\033[2m'; r='\033[0m'; g='\033[32m'; y='\033[33m'; fi; \

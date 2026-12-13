@@ -1,0 +1,342 @@
+/*
+ * Studio 1080p frame compositor for macos/site/capture.py.
+ *
+ * Reads a JSON storyboard (argv[1]) describing segments of captured Shoe
+ * window PNGs, smooth zoom/pan, opacity, and pill captions with macOS keycaps,
+ * and streams raw 1920x1080 BGRA frames directly to stdout for ffmpeg.
+ *
+ * Optional: --poster <png_path> <segment_index> <t> writes a single PNG frame.
+ */
+
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <CoreText/CoreText.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static const int WIDTH = 1920;
+static const int HEIGHT = 1080;
+
+static double
+ease_in_out(double t)
+{
+    if (t <= 0.0) return 0.0;
+    if (t >= 1.0) return 1.0;
+    return t < 0.5 ? 4.0 * t * t * t : 1.0 - pow(-2.0 * t + 2.0, 3.0) / 2.0;
+}
+
+static double
+lerp(double a, double b, double t)
+{
+    return a + (b - a) * t;
+}
+
+static CGImageRef
+load_png(id pathObj, NSMutableDictionary<NSString *, id> *cache)
+{
+    if (![pathObj isKindOfClass:[NSString class]])
+        return NULL;
+    NSString *path = (NSString *)pathObj;
+    if (path.length == 0)
+        return NULL;
+    id cached = cache[path];
+    if (cached != nil)
+        return (__bridge CGImageRef)cached;
+
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (data == nil) {
+        fprintf(stderr, "capture-compose: failed to read %s\n", path.UTF8String);
+        return NULL;
+    }
+    CGDataProviderRef prov = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGImageRef img = CGImageCreateWithPNGDataProvider(prov, NULL, true, kCGRenderingIntentDefault);
+    CGDataProviderRelease(prov);
+    if (img != NULL) {
+        cache[path] = (__bridge_transfer id)img;
+        return (__bridge CGImageRef)cache[path];
+    }
+    return NULL;
+}
+
+static void
+draw_backdrop(CGContextRef ctx, CGColorSpaceRef cs)
+{
+    CGContextSetRGBFillColor(ctx, 0.075, 0.075, 0.086, 1.0);
+    CGContextFillRect(ctx, CGRectMake(0, 0, WIDTH, HEIGHT));
+
+    const CGFloat locs[3] = {0.0, 0.55, 1.0};
+    const CGFloat comps[12] = {
+        0.135, 0.135, 0.155, 1.0,
+        0.095, 0.095, 0.108, 1.0,
+        0.065, 0.065, 0.074, 1.0,
+    };
+    CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 3);
+    CGPoint center = CGPointMake(WIDTH * 0.5, HEIGHT * 0.62);
+    CGContextDrawRadialGradient(
+        ctx, grad, center, 40.0, center, WIDTH * 0.72,
+        kCGGradientDrawsAfterEndLocation);
+    CGGradientRelease(grad);
+}
+
+static CTLineRef
+create_line(NSString *text, CGFloat size, NSFontWeight weight, CGFloat alpha)
+{
+    NSFont *font = [NSFont systemFontOfSize:size weight:weight];
+    NSColor *color = [NSColor colorWithWhite:0.96 alpha:alpha];
+    NSDictionary *attrs = @{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: color,
+    };
+    NSAttributedString *as = [[NSAttributedString alloc] initWithString:text attributes:attrs];
+    return CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);
+}
+
+static void
+draw_caption_pill(CGContextRef ctx, NSString *text, NSArray<NSString *> *keys, double alpha)
+{
+    if ((text == nil || text.length == 0) || alpha <= 0.005)
+        return;
+
+    CGContextSaveGState(ctx);
+    CGContextSetAlpha(ctx, alpha);
+
+    CTLineRef textLine = create_line(text, 24.0, NSFontWeightMedium, 0.96);
+    CGFloat textAscent = 0, textDescent = 0, textLeading = 0;
+    double textW = CTLineGetTypographicBounds(textLine, &textAscent, &textDescent, &textLeading);
+
+    NSMutableArray<NSNumber *> *keyWidths = [NSMutableArray array];
+    CGFloat keysTotalW = 0;
+    const CGFloat keyH = 34.0;
+    const CGFloat keyGap = 8.0;
+    for (NSUInteger i = 0; i < keys.count; i++) {
+        CTLineRef kl = create_line(keys[i], 19.0, NSFontWeightMedium, 0.92);
+        double kw = CTLineGetTypographicBounds(kl, NULL, NULL, NULL);
+        CFRelease(kl);
+        CGFloat boxW = fmax(34.0, ceil(kw) + 18.0);
+        [keyWidths addObject:@(boxW)];
+        keysTotalW += boxW + (i > 0 ? keyGap : 0.0);
+    }
+
+    const CGFloat padX = 28.0;
+    const CGFloat textToKeys = keys.count > 0 ? 16.0 : 0.0;
+    const CGFloat pillW = ceil(padX * 2.0 + textW + textToKeys + keysTotalW);
+    const CGFloat pillH = 62.0;
+    const CGFloat pillX = floor((WIDTH - pillW) * 0.5);
+    const CGFloat pillY = 42.0;
+    const CGRect pillRect = CGRectMake(pillX, pillY, pillW, pillH);
+    CGPathRef pillPath = CGPathCreateWithRoundedRect(pillRect, pillH * 0.5, pillH * 0.5, NULL);
+
+    /* Pill drop shadow + dark glass fill */
+    CGContextSaveGState(ctx);
+    CGColorRef shadow = CGColorCreateSRGB(0.0, 0.0, 0.0, 0.55);
+    CGContextSetShadowWithColor(ctx, CGSizeMake(0, -8), 24.0, shadow);
+    CGColorRelease(shadow);
+    CGContextSetRGBFillColor(ctx, 0.095, 0.095, 0.108, 0.92);
+    CGContextAddPath(ctx, pillPath);
+    CGContextFillPath(ctx);
+    CGContextRestoreGState(ctx);
+
+    /* Crisp pill rim */
+    CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.15);
+    CGContextSetLineWidth(ctx, 1.2);
+    CGPathRef rimPath = CGPathCreateWithRoundedRect(
+        CGRectInset(pillRect, 0.6, 0.6), pillH * 0.5 - 0.6, pillH * 0.5 - 0.6, NULL);
+    CGContextAddPath(ctx, rimPath);
+    CGContextStrokePath(ctx);
+    CGPathRelease(rimPath);
+    CGPathRelease(pillPath);
+
+    /* Caption text */
+    CGFloat baselineY = pillY + (pillH - (textAscent - textDescent)) * 0.5 - textDescent;
+    CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+    CGContextSetTextPosition(ctx, pillX + padX, baselineY);
+    CTLineDraw(textLine, ctx);
+    CFRelease(textLine);
+
+    /* Keycaps */
+    CGFloat kx = pillX + padX + textW + textToKeys;
+    const CGFloat ky = pillY + (pillH - keyH) * 0.5;
+    for (NSUInteger i = 0; i < keys.count; i++) {
+        CGFloat boxW = keyWidths[i].doubleValue;
+        CGRect kr = CGRectMake(kx, ky, boxW, keyH);
+        CGPathRef kp = CGPathCreateWithRoundedRect(kr, 8.0, 8.0, NULL);
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.08);
+        CGContextAddPath(ctx, kp);
+        CGContextFillPath(ctx);
+        CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.20);
+        CGContextSetLineWidth(ctx, 1.0);
+        CGContextAddPath(ctx, kp);
+        CGContextStrokePath(ctx);
+        CGPathRelease(kp);
+
+        CTLineRef kl = create_line(keys[i], 19.0, NSFontWeightMedium, 0.94);
+        CGFloat ka = 0, kd = 0, klead = 0;
+        double kw = CTLineGetTypographicBounds(kl, &ka, &kd, &klead);
+        CGFloat kbase = ky + (keyH - (ka - kd)) * 0.5 - kd;
+        CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+        CGContextSetTextPosition(ctx, kx + (boxW - kw) * 0.5, kbase);
+        CTLineDraw(kl, ctx);
+        CFRelease(kl);
+
+        kx += boxW + keyGap;
+    }
+
+    CGContextRestoreGState(ctx);
+}
+
+static void
+render_frame(CGContextRef ctx, CGColorSpaceRef cs, CGImageRef img,
+             double winAlpha, double zoom, double focusX, double focusY,
+             NSString *caption, NSArray<NSString *> *keys, double capAlpha)
+{
+    draw_backdrop(ctx, cs);
+
+    if (img != NULL && winAlpha > 0.005) {
+        const double imgW = (double)CGImageGetWidth(img);
+        const double imgH = (double)CGImageGetHeight(img);
+
+        /* Base fit inside studio stage leaving room below for the caption pill */
+        const double maxW = 1660.0;
+        const double maxH = 870.0;
+        const double baseScale = fmin(maxW / imgW, maxH / imgH);
+        const double baseW = imgW * baseScale;
+        const double baseH = imgH * baseScale;
+        const double baseX = (WIDTH - baseW) * 0.5;
+        const double baseY = 148.0 + (maxH - baseH) * 0.5;
+
+        /* Apply camera zoom around (focusX, focusY) in normalized window coords (0..1, top-down) */
+        const double w = baseW * zoom;
+        const double h = baseH * zoom;
+        const double anchorWinX = baseX + baseW * focusX;
+        const double anchorWinY = baseY + baseH * (1.0 - focusY);
+        const double targetX = lerp(anchorWinX, WIDTH * 0.5, (zoom - 1.0) > 0.01 ? 0.65 : 0.0);
+        const double targetY = lerp(anchorWinY, HEIGHT * 0.55, (zoom - 1.0) > 0.01 ? 0.65 : 0.0);
+        const double drawX = targetX - w * focusX;
+        const double drawY = targetY - h * (1.0 - focusY);
+        const CGRect drawRect = CGRectMake(drawX, drawY, w, h);
+
+        CGContextSaveGState(ctx);
+        CGContextSetAlpha(ctx, winAlpha);
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+
+        /* Realistic macOS window drop shadow on the dark studio backdrop */
+        CGContextSaveGState(ctx);
+        CGColorRef shadow = CGColorCreateSRGB(0.0, 0.0, 0.0, 0.62);
+        CGContextSetShadowWithColor(ctx, CGSizeMake(0, -18), 46.0, shadow);
+        CGColorRelease(shadow);
+        CGContextDrawImage(ctx, drawRect, img);
+        CGContextRestoreGState(ctx);
+
+        CGContextRestoreGState(ctx);
+    }
+
+    draw_caption_pill(ctx, caption, keys, capAlpha);
+}
+
+int
+main(int argc, const char **argv)
+{
+    @autoreleasepool {
+        if (argc < 2) {
+            fprintf(stderr, "usage: capture-compose <storyboard.json> [--poster <out.png> <seg> <t>]\n");
+            return 2;
+        }
+
+        NSString *jsonPath = @(argv[1]);
+        NSData *jsonData = [NSData dataWithContentsOfFile:jsonPath];
+        if (jsonData == nil) {
+            fprintf(stderr, "capture-compose: cannot read %s\n", argv[1]);
+            return 1;
+        }
+
+        NSError *err = nil;
+        NSArray<NSDictionary *> *segments = [NSJSONSerialization JSONObjectWithData:jsonData
+                                                                            options:0
+                                                                              error:&err];
+        if (![segments isKindOfClass:[NSArray class]]) {
+            fprintf(stderr, "capture-compose: invalid JSON: %s\n", err.localizedDescription.UTF8String);
+            return 1;
+        }
+
+        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        const size_t stride = (size_t)WIDTH * 4;
+        void *buf = calloc((size_t)HEIGHT, stride);
+        CGContextRef ctx = CGBitmapContextCreate(
+            buf, (size_t)WIDTH, (size_t)HEIGHT, 8, stride, cs,
+            (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+
+        NSMutableDictionary<NSString *, id> *cache = [NSMutableDictionary dictionary];
+
+        /* Optional poster mode: render one single frame to PNG */
+        if (argc >= 6 && strcmp(argv[2], "--poster") == 0) {
+            NSString *posterPath = @(argv[3]);
+            NSInteger segIdx = atoi(argv[4]);
+            double t = atof(argv[5]);
+            if (segIdx < 0 || segIdx >= (NSInteger)segments.count) {
+                fprintf(stderr, "capture-compose: poster segment %ld out of range\n", (long)segIdx);
+                return 1;
+            }
+            NSDictionary *seg = segments[(NSUInteger)segIdx];
+            double et = ease_in_out(t);
+            CGImageRef img = load_png(seg[@"image"], cache);
+            double z0 = seg[@"zoom0"] ? [seg[@"zoom0"] doubleValue] : 1.0;
+            double z1 = seg[@"zoom1"] ? [seg[@"zoom1"] doubleValue] : z0;
+            double fx = seg[@"focusX"] ? [seg[@"focusX"] doubleValue] : 0.5;
+            double fy = seg[@"focusY"] ? [seg[@"focusY"] doubleValue] : 0.5;
+            double a0 = seg[@"alpha0"] ? [seg[@"alpha0"] doubleValue] : 1.0;
+            double a1 = seg[@"alpha1"] ? [seg[@"alpha1"] doubleValue] : a0;
+            render_frame(ctx, cs, img, lerp(a0, a1, et), lerp(z0, z1, et), fx, fy,
+                         seg[@"caption"], seg[@"keys"], 1.0);
+            CGImageRef cg = CGBitmapContextCreateImage(ctx);
+            NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:cg];
+            NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            [png writeToFile:posterPath atomically:YES];
+            CGImageRelease(cg);
+            CGContextRelease(ctx);
+            free(buf);
+            CGColorSpaceRelease(cs);
+            return 0;
+        }
+
+        const size_t frameBytes = (size_t)HEIGHT * stride;
+        for (NSDictionary *seg in segments) {
+            NSInteger frames = [seg[@"frames"] integerValue];
+            if (frames <= 0)
+                continue;
+            CGImageRef img = load_png(seg[@"image"], cache);
+            double z0 = seg[@"zoom0"] ? [seg[@"zoom0"] doubleValue] : 1.0;
+            double z1 = seg[@"zoom1"] ? [seg[@"zoom1"] doubleValue] : z0;
+            double fx = seg[@"focusX"] ? [seg[@"focusX"] doubleValue] : 0.5;
+            double fy = seg[@"focusY"] ? [seg[@"focusY"] doubleValue] : 0.5;
+            double a0 = seg[@"alpha0"] ? [seg[@"alpha0"] doubleValue] : 1.0;
+            double a1 = seg[@"alpha1"] ? [seg[@"alpha1"] doubleValue] : a0;
+            NSString *caption = [seg[@"caption"] isKindOfClass:[NSString class]] ? seg[@"caption"] : nil;
+            NSArray<NSString *> *keys = [seg[@"keys"] isKindOfClass:[NSArray class]] ? seg[@"keys"] : nil;
+            double ca0 = seg[@"capAlpha0"] ? [seg[@"capAlpha0"] doubleValue] : 1.0;
+            double ca1 = seg[@"capAlpha1"] ? [seg[@"capAlpha1"] doubleValue] : ca0;
+
+            for (NSInteger f = 0; f < frames; f++) {
+                double t = frames > 1 ? (double)f / (double)(frames - 1) : 1.0;
+                double et = ease_in_out(t);
+                render_frame(
+                    ctx, cs, img,
+                    lerp(a0, a1, et),
+                    lerp(z0, z1, et),
+                    fx, fy,
+                    caption, keys,
+                    lerp(ca0, ca1, et));
+                if (fwrite(buf, 1, frameBytes, stdout) != frameBytes) {
+                    fprintf(stderr, "capture-compose: stdout write failed\n");
+                    return 1;
+                }
+            }
+        }
+
+        fflush(stdout);
+        CGContextRelease(ctx);
+        free(buf);
+        CGColorSpaceRelease(cs);
+    }
+    return 0;
+}

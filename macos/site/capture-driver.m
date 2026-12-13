@@ -1,0 +1,543 @@
+/*
+ * In-process capture driver for macos/site/capture.py.
+ *
+ * Loaded into a dedicated Shoe instance via DYLD_INSERT_LIBRARIES (never
+ * shipped in Shoe itself). Captures true 2x Retina frames of Shoe's own
+ * NSWindow + floating panels (FootSwitcherPanel, FootPalettePanel) via
+ * AppKit/CoreGraphics without requiring macOS Screen Recording permission
+ * or touching the user's running Shoe windows.
+ *
+ * Protocol: capture.py writes a single command line to $SHOE_CAPTURE_DIR/cmd
+ * and waits for $SHOE_CAPTURE_DIR/done (removed before the next command).
+ */
+
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <CoreImage/CoreImage.h>
+#import <objc/runtime.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static NSString *capture_dir;
+static NSString *cmd_path;
+static NSString *done_path;
+static BOOL capturing_panel = NO;
+
+/*
+ * NSTableRowView's vibrant selection renders black inside offscreen
+ * cacheDisplayInRect: on dark HUD panels (via an internal visual-effect
+ * backdrop view in NSTableViewStyleInset). While capturing a floating panel,
+ * replace selected row backgrounds with macOS's translucent white inset pill.
+ */
+static IMP orig_draw_selection;
+
+static void
+swizzled_draw_selection(NSTableRowView *self, SEL _cmd, NSRect dirtyRect)
+{
+    if (!capturing_panel) {
+        ((void (*)(id, SEL, NSRect))orig_draw_selection)(self, _cmd, dirtyRect);
+        return;
+    }
+
+    if (self.selectionHighlightStyle == NSTableViewSelectionHighlightStyleNone)
+        return;
+
+    NSRect inset = NSInsetRect(self.bounds, 10, 1);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:inset xRadius:6 yRadius:6];
+    [[NSColor colorWithWhite:1.0 alpha:0.15] setFill];
+    [path fill];
+}
+
+static void
+prepare_table_rows_for_capture(NSView *view, NSMutableArray<NSView *> *hiddenViews)
+{
+    if ([view isKindOfClass:[NSTableRowView class]]) {
+        NSTableRowView *row = (NSTableRowView *)view;
+        if (row.selected) {
+            for (NSView *sub in row.subviews) {
+                if ([sub isKindOfClass:[NSVisualEffectView class]] ||
+                    [NSStringFromClass([sub class]) containsString:@"Selection"] ||
+                    [NSStringFromClass([sub class]) containsString:@"Background"])
+                {
+                    if (!sub.hidden) {
+                        sub.hidden = YES;
+                        [hiddenViews addObject:sub];
+                    }
+                }
+            }
+        }
+    }
+    for (NSView *sub in view.subviews)
+        prepare_table_rows_for_capture(sub, hiddenViews);
+}
+
+static NSWindow *
+main_terminal_window(void)
+{
+    for (NSWindow *w in NSApp.orderedWindows) {
+        if (w.isVisible &&
+            [NSStringFromClass([w.contentView class]) isEqualToString:@"FootSplitView"])
+        {
+            return w.tabGroup.selectedWindow ?: w;
+        }
+    }
+    for (NSWindow *w in NSApp.windows) {
+        if (w.isVisible &&
+            [NSStringFromClass([w.contentView class]) isEqualToString:@"FootSplitView"])
+        {
+            return w.tabGroup.selectedWindow ?: w;
+        }
+    }
+    return nil;
+}
+
+static NSWindow *
+visible_floating_panel(void)
+{
+    for (NSWindow *w in NSApp.windows) {
+        if (!w.isVisible)
+            continue;
+        NSString *cls = NSStringFromClass([w class]);
+        if ([cls isEqualToString:@"FootSwitcherPanel"] ||
+            [cls isEqualToString:@"FootPalettePanel"])
+        {
+            return w;
+        }
+    }
+    return nil;
+}
+
+static NSTextField *
+panel_field(NSWindow *panel)
+{
+    for (NSView *v in panel.contentView.subviews) {
+        if ([v isKindOfClass:[NSTextField class]])
+            return (NSTextField *)v;
+    }
+    return nil;
+}
+
+static NSTableView *
+panel_table(NSWindow *panel)
+{
+    for (NSView *v in panel.contentView.subviews) {
+        if ([v isKindOfClass:[NSScrollView class]]) {
+            NSView *doc = ((NSScrollView *)v).documentView;
+            if ([doc isKindOfClass:[NSTableView class]])
+                return (NSTableView *)doc;
+        }
+    }
+    return nil;
+}
+
+static CGPathRef
+rounded_rect_path(CGRect r, CGFloat radius)
+{
+    return CGPathCreateWithRoundedRect(r, radius, radius, NULL);
+}
+
+/*
+ * Renders `win` (plus any visible floating switcher/palette panel on top,
+ * with frosted-glass backdrop blur) into a 2x Retina PNG.
+ *
+ * When `padded` is YES, adds a 40pt transparent margin and realistic macOS
+ * window drop shadow (for standalone README/docs screenshots).
+ * When `padded` is NO, writes the exact rounded window bitmap with alpha
+ * (for compositing onto the 1080p studio video canvas).
+ */
+static void
+capture_window(NSWindow *win, NSString *outPath, BOOL padded)
+{
+    NSView *tf = win.contentView.superview;
+    [tf layoutSubtreeIfNeeded];
+    [tf displayIfNeeded];
+
+    NSBitmapImageRep *winRep = [tf bitmapImageRepForCachingDisplayInRect:tf.bounds];
+    if (winRep == nil) {
+        fprintf(stderr, "capture-driver: bitmapImageRepForCachingDisplayInRect failed\n");
+        return;
+    }
+    [tf cacheDisplayInRect:tf.bounds toBitmapImageRep:winRep];
+
+    const CGFloat winW = tf.bounds.size.width;
+    const CGFloat winH = tf.bounds.size.height;
+    const CGFloat scale = winRep.pixelsWide > 0 && winW > 0
+        ? (CGFloat)winRep.pixelsWide / winW
+        : 2.0;
+
+    const CGFloat pad = padded ? 40.0 : 0.0;
+    const CGFloat canvasW = winW + pad * 2.0;
+    const CGFloat canvasH = winH + pad * 2.0;
+    const size_t pxW = (size_t)llround(canvasW * scale);
+    const size_t pxH = (size_t)llround(canvasH * scale);
+
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(
+        NULL, pxW, pxH, 8, pxW * 4, cs,
+        (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextScaleCTM(ctx, scale, scale);
+
+    const CGRect winRect = CGRectMake(pad, pad, winW, winH);
+    const CGFloat winRadius = 11.0;
+    CGPathRef winClip = rounded_rect_path(winRect, winRadius);
+
+    /* Outer window drop shadow (standalone screenshot mode) */
+    if (padded) {
+        CGContextSaveGState(ctx);
+        CGColorRef shadowColor = CGColorCreateSRGB(0.0, 0.0, 0.0, 0.52);
+        CGContextSetShadowWithColor(ctx, CGSizeMake(0, -10), 26.0, shadowColor);
+        CGColorRelease(shadowColor);
+        CGContextSetRGBFillColor(ctx, 0.04, 0.04, 0.04, 1.0);
+        CGContextAddPath(ctx, winClip);
+        CGContextFillPath(ctx);
+        CGContextRestoreGState(ctx);
+    }
+
+    /* Draw main window clipped to macOS rounded corners */
+    CGContextSaveGState(ctx);
+    CGContextAddPath(ctx, winClip);
+    CGContextClip(ctx);
+    CGContextDrawImage(ctx, winRect, winRep.CGImage);
+
+    /* Subtle macOS window hairline rim */
+    CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.13);
+    CGContextSetLineWidth(ctx, 1.0);
+    CGPathRef rimPath = rounded_rect_path(CGRectInset(winRect, 0.5, 0.5), winRadius - 0.5);
+    CGContextAddPath(ctx, rimPath);
+    CGContextStrokePath(ctx);
+    CGPathRelease(rimPath);
+    CGContextRestoreGState(ctx);
+    CGPathRelease(winClip);
+
+    /* Composite visible floating switcher / command palette panel if open */
+    NSWindow *panel = visible_floating_panel();
+    if (panel != nil) {
+        NSRect wf = win.frame;
+        NSRect pf = panel.frame;
+        const CGRect panelRect = CGRectMake(
+            pad + (pf.origin.x - wf.origin.x),
+            pad + (pf.origin.y - wf.origin.y),
+            pf.size.width,
+            pf.size.height);
+        const CGFloat panelRadius = 12.0;
+        CGPathRef panelClip = rounded_rect_path(panelRect, panelRadius);
+
+        /* Snapshot underlying canvas so we can blur it for authentic macOS frosted glass */
+        CGImageRef behind = CGBitmapContextCreateImage(ctx);
+        CIImage *ciBehind = [CIImage imageWithCGImage:behind];
+        CGRect cropPx = CGRectMake(
+            panelRect.origin.x * scale,
+            panelRect.origin.y * scale,
+            panelRect.size.width * scale,
+            panelRect.size.height * scale);
+        CIImage *clamped = [ciBehind imageByClampingToExtent];
+        CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
+        [blur setValue:clamped forKey:kCIInputImageKey];
+        [blur setValue:@(18.0 * scale) forKey:kCIInputRadiusKey];
+        CIImage *blurred = [blur.outputImage imageByCroppingToRect:cropPx];
+        CIContext *ciCtx = [CIContext contextWithOptions:nil];
+        CGImageRef blurredCG = [ciCtx createCGImage:blurred fromRect:cropPx];
+        CGImageRelease(behind);
+
+        /* Panel floating drop shadow */
+        CGContextSaveGState(ctx);
+        CGColorRef pShadow = CGColorCreateSRGB(0.0, 0.0, 0.0, 0.62);
+        CGContextSetShadowWithColor(ctx, CGSizeMake(0, -12), 28.0, pShadow);
+        CGColorRelease(pShadow);
+        CGContextSetRGBFillColor(ctx, 0.14, 0.14, 0.16, 1.0);
+        CGContextAddPath(ctx, panelClip);
+        CGContextFillPath(ctx);
+        CGContextRestoreGState(ctx);
+
+        /* Draw frosted glass backdrop + panel subviews clipped to panel rounded rect */
+        CGContextSaveGState(ctx);
+        CGContextAddPath(ctx, panelClip);
+        CGContextClip(ctx);
+        if (blurredCG != NULL) {
+            CGContextDrawImage(ctx, panelRect, blurredCG);
+            CGImageRelease(blurredCG);
+        }
+        CGContextSetRGBFillColor(ctx, 0.16, 0.16, 0.18, 0.78);
+        CGContextFillRect(ctx, panelRect);
+
+        NSView *content = panel.contentView;
+        [content layoutSubtreeIfNeeded];
+        [content displayIfNeeded];
+
+        capturing_panel = YES;
+        NSMutableArray<NSView *> *hiddenViews = [NSMutableArray array];
+        prepare_table_rows_for_capture(content, hiddenViews);
+        for (NSView *sub in content.subviews) {
+            if (sub.hidden || NSIsEmptyRect(sub.bounds))
+                continue;
+            NSBitmapImageRep *subRep = [sub bitmapImageRepForCachingDisplayInRect:sub.bounds];
+            if (subRep == nil)
+                continue;
+            [sub cacheDisplayInRect:sub.bounds toBitmapImageRep:subRep];
+            NSRect r = [sub convertRect:sub.bounds toView:content];
+            CGFloat y = content.isFlipped ? (content.bounds.size.height - NSMaxY(r)) : NSMinY(r);
+            CGRect dst = CGRectMake(
+                panelRect.origin.x + r.origin.x,
+                panelRect.origin.y + y,
+                r.size.width,
+                r.size.height);
+            CGContextDrawImage(ctx, dst, subRep.CGImage);
+        }
+        for (NSView *v in hiddenViews)
+            v.hidden = NO;
+        capturing_panel = NO;
+
+        /* Crisp 1px panel hairline border */
+        CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.18);
+        CGContextSetLineWidth(ctx, 1.0);
+        CGPathRef pRim = rounded_rect_path(CGRectInset(panelRect, 0.5, 0.5), panelRadius - 0.5);
+        CGContextAddPath(ctx, pRim);
+        CGContextStrokePath(ctx);
+        CGPathRelease(pRim);
+        CGContextRestoreGState(ctx);
+        CGPathRelease(panelClip);
+    }
+
+    CGImageRef finalImg = CGBitmapContextCreateImage(ctx);
+    NSBitmapImageRep *outRep = [[NSBitmapImageRep alloc] initWithCGImage:finalImg];
+    NSData *png = [outRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    NSString *tmpPath = [outPath stringByAppendingString:@".tmp"];
+    [png writeToFile:tmpPath atomically:NO];
+    rename(tmpPath.fileSystemRepresentation, outPath.fileSystemRepresentation);
+
+    CGImageRelease(finalImg);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+}
+
+static void
+mark_done(void)
+{
+    NSString *tmp = [done_path stringByAppendingString:@".tmp"];
+    [@"ok\n" writeToFile:tmp atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    rename(tmp.fileSystemRepresentation, done_path.fileSystemRepresentation);
+}
+
+static void
+run_cmd(NSString *line)
+{
+    NSWindow *win = main_terminal_window();
+    if (win == nil)
+        return;
+
+    [[NSFileManager defaultManager] removeItemAtPath:cmd_path error:nil];
+
+    if ([line isEqualToString:@"activate"]) {
+        NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp activateIgnoringOtherApps:YES];
+        [win makeKeyAndOrderFront:nil];
+        mark_done();
+        return;
+    }
+
+    if ([line hasPrefix:@"frame "]) {
+        NSArray<NSString *> *parts = [line componentsSeparatedByString:@" "];
+        if (parts.count >= 3) {
+            CGFloat w = parts[1].doubleValue;
+            CGFloat h = parts[2].doubleValue;
+            NSScreen *screen = win.screen ?: NSScreen.mainScreen;
+            NSRect vf = screen.visibleFrame;
+            NSRect f = NSMakeRect(
+                floor(NSMidX(vf) - w / 2.0),
+                floor(NSMidY(vf) - h / 2.0),
+                w, h);
+            [win setFrame:f display:YES animate:NO];
+        }
+        mark_done();
+        return;
+    }
+
+    if ([line hasPrefix:@"selectTab "]) {
+        NSInteger idx = [line substringFromIndex:10].integerValue;
+        NSArray<NSWindow *> *tabs = win.tabbedWindows ?: @[win];
+        if (idx >= 0 && idx < (NSInteger)tabs.count) {
+            win.tabGroup.selectedWindow = tabs[(NSUInteger)idx];
+            [tabs[(NSUInteger)idx] makeKeyAndOrderFront:nil];
+        }
+        mark_done();
+        return;
+    }
+
+    if ([line hasPrefix:@"action "]) {
+        NSString *selName = [line substringFromIndex:7];
+        SEL sel = NSSelectorFromString(selName);
+        NSView *splits = win.contentView;
+        NSView *pane = nil;
+        for (NSView *v in splits.subviews) {
+            if ([NSStringFromClass([v class]) isEqualToString:@"FootView"]) {
+                pane = v;
+                break;
+            }
+        }
+        if (![splits tryToPerform:sel with:nil] &&
+            ![pane tryToPerform:sel with:nil] &&
+            ![NSApp tryToPerform:sel with:nil])
+        {
+            fprintf(stderr, "capture-driver: action %s not performed\n", selName.UTF8String);
+        }
+        mark_done();
+        return;
+    }
+
+    if ([line isEqualToString:@"switcher"] || [line hasPrefix:@"switcher "]) {
+        NSString *query = line.length > 9 ? [line substringFromIndex:9] : @"";
+        NSWindow *panel = visible_floating_panel();
+        if (panel == nil ||
+            ![NSStringFromClass([panel class]) isEqualToString:@"FootSwitcherPanel"])
+        {
+            [NSApp activateIgnoringOtherApps:YES];
+            [win makeKeyAndOrderFront:nil];
+            [NSApp tryToPerform:NSSelectorFromString(@"showTerminalSwitcher:") with:nil];
+            panel = visible_floating_panel();
+        }
+        if (panel != nil) {
+            NSTextField *field = panel_field(panel);
+            if (field != nil) {
+                field.stringValue = query;
+                [field.delegate controlTextDidChange:
+                    [NSNotification notificationWithName:NSControlTextDidChangeNotification
+                                                  object:field]];
+                /* Place insertion caret at the end of the typed text */
+                NSText *editor = field.currentEditor;
+                if (editor != nil)
+                    editor.selectedRange = NSMakeRange(query.length, 0);
+            }
+        }
+        mark_done();
+        return;
+    }
+
+    if ([line hasPrefix:@"switcherHighlight "]) {
+        NSInteger row = [line substringFromIndex:18].integerValue;
+        NSWindow *panel = visible_floating_panel();
+        if (panel != nil) {
+            NSTableView *table = panel_table(panel);
+            if (table != nil && row >= 0 && row < table.numberOfRows) {
+                [table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row]
+                   byExtendingSelection:NO];
+                [table scrollRowToVisible:row];
+            }
+        }
+        mark_done();
+        return;
+    }
+
+    if ([line isEqualToString:@"switcherConfirm"]) {
+        NSWindow *panel = visible_floating_panel();
+        if (panel != nil) {
+            NSTextField *field = panel_field(panel);
+            if (field != nil) {
+                [field.delegate control:field
+                               textView:(NSTextView *)field.currentEditor
+                    doCommandBySelector:@selector(insertNewline:)];
+            }
+        }
+        mark_done();
+        return;
+    }
+
+    if ([line isEqualToString:@"panelClose"]) {
+        NSWindow *panel = visible_floating_panel();
+        if (panel != nil)
+            [panel orderOut:nil];
+        [win makeKeyAndOrderFront:nil];
+        mark_done();
+        return;
+    }
+
+    if ([line isEqualToString:@"palette"] || [line hasPrefix:@"palette "]) {
+        NSString *query = line.length > 8 ? [line substringFromIndex:8] : @"";
+        NSWindow *panel = visible_floating_panel();
+        if (panel == nil ||
+            ![NSStringFromClass([panel class]) isEqualToString:@"FootPalettePanel"])
+        {
+            [NSApp activateIgnoringOtherApps:YES];
+            [win makeKeyAndOrderFront:nil];
+            [NSApp tryToPerform:NSSelectorFromString(@"showCommandPalette:") with:nil];
+            panel = visible_floating_panel();
+        }
+        if (panel != nil) {
+            NSTextField *field = panel_field(panel);
+            if (field != nil) {
+                field.stringValue = query;
+                [field.delegate controlTextDidChange:
+                    [NSNotification notificationWithName:NSControlTextDidChangeNotification
+                                                  object:field]];
+                NSText *editor = field.currentEditor;
+                if (editor != nil)
+                    editor.selectedRange = NSMakeRange(query.length, 0);
+            }
+        }
+        mark_done();
+        return;
+    }
+
+    if ([line hasPrefix:@"snap "]) {
+        capture_window(win, [line substringFromIndex:5], YES);
+        mark_done();
+        return;
+    }
+
+    if ([line hasPrefix:@"snap-tight "]) {
+        capture_window(win, [line substringFromIndex:11], NO);
+        mark_done();
+        return;
+    }
+
+    if ([line isEqualToString:@"quit"]) {
+        mark_done();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSApp terminate:nil];
+        });
+        return;
+    }
+
+    fprintf(stderr, "capture-driver: unknown command: %s\n", line.UTF8String);
+    mark_done();
+}
+
+static void
+poll_cmd(void)
+{
+    NSString *line = [NSString stringWithContentsOfFile:cmd_path
+                                               encoding:NSUTF8StringEncoding
+                                                  error:nil];
+    if (line == nil)
+        return;
+    line = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (line.length == 0)
+        return;
+    run_cmd(line);
+}
+
+__attribute__((constructor))
+static void
+init(void)
+{
+    unsetenv("DYLD_INSERT_LIBRARIES");
+    const char *dir = getenv("SHOE_CAPTURE_DIR");
+    if (dir == NULL)
+        return;
+
+    capture_dir = @(dir);
+    cmd_path = [capture_dir stringByAppendingPathComponent:@"cmd"];
+    done_path = [capture_dir stringByAppendingPathComponent:@"done"];
+
+    Method m = class_getInstanceMethod([NSTableRowView class], @selector(drawSelectionInRect:));
+    if (m != NULL)
+        orig_draw_selection = method_setImplementation(m, (IMP)swizzled_draw_selection);
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSTimer *timer = [NSTimer timerWithTimeInterval:0.02 repeats:YES block:^(NSTimer *t) {
+            (void)t;
+            poll_cmd();
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+    });
+}
