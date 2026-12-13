@@ -74,8 +74,8 @@ draw_backdrop(CGContextRef ctx, CGColorSpaceRef cs)
     CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 3);
     CGPoint center = CGPointMake(WIDTH * 0.5, HEIGHT * 0.62);
     CGContextDrawRadialGradient(
-        ctx, grad, center, 40.0, center, WIDTH * 0.72,
-        kCGGradientDrawsAfterEndLocation);
+        ctx, grad, center, 0.0, center, WIDTH * 0.72,
+        kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
     CGGradientRelease(grad);
 }
 
@@ -186,10 +186,130 @@ draw_caption_pill(CGContextRef ctx, NSString *text, NSArray<NSString *> *keys, d
     CGContextRestoreGState(ctx);
 }
 
+static CTLineRef
+create_mono_line(NSString *text, CGFloat size, NSColor *color)
+{
+    NSFont *font = [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular];
+    NSDictionary *attrs = @{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: color,
+    };
+    NSAttributedString *as = [[NSAttributedString alloc] initWithString:text attributes:attrs];
+    return CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);
+}
+
+static void
+draw_detached_card(CGContextRef ctx, NSDictionary *overlay, double alpha)
+{
+    if (overlay == nil || alpha <= 0.005)
+        return;
+
+    NSString *eyebrow = [overlay[@"eyebrow"] isKindOfClass:[NSString class]] ? overlay[@"eyebrow"] : @"";
+    NSString *status = [overlay[@"status"] isKindOfClass:[NSString class]] ? overlay[@"status"] : @"";
+    NSString *detail = [overlay[@"detail"] isKindOfClass:[NSString class]] ? overlay[@"detail"] : @"";
+
+    CGContextSaveGState(ctx);
+    CGContextSetAlpha(ctx, alpha);
+
+    const CGFloat cardW = 480.0;
+    const CGFloat cardH = 148.0;
+    const CGFloat cardX = floor((WIDTH - cardW) * 0.5);
+    const CGFloat cardY = floor((HEIGHT - cardH) * 0.5 + 42.0);
+    const CGRect cardRect = CGRectMake(cardX, cardY, cardW, cardH);
+    CGPathRef cardPath = CGPathCreateWithRoundedRect(cardRect, 18.0, 18.0, NULL);
+
+    /* Soft shadow + dark glass card fill */
+    CGContextSaveGState(ctx);
+    CGColorRef shadow = CGColorCreateSRGB(0.0, 0.0, 0.0, 0.55);
+    CGContextSetShadowWithColor(ctx, CGSizeMake(0, -14), 36.0, shadow);
+    CGColorRelease(shadow);
+    CGContextSetRGBFillColor(ctx, 0.095, 0.095, 0.108, 0.94);
+    CGContextAddPath(ctx, cardPath);
+    CGContextFillPath(ctx);
+    CGContextRestoreGState(ctx);
+
+    /* Subtle hairline rim */
+    CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.14);
+    CGContextSetLineWidth(ctx, 1.2);
+    CGPathRef rimPath = CGPathCreateWithRoundedRect(CGRectInset(cardRect, 0.6, 0.6), 17.4, 17.4, NULL);
+    CGContextAddPath(ctx, rimPath);
+    CGContextStrokePath(ctx);
+    CGPathRelease(rimPath);
+    CGPathRelease(cardPath);
+
+    /* Row 1: Eyebrow ("Shoe quit · ⌘Q") */
+    if (eyebrow.length > 0) {
+        CTLineRef line = create_line(eyebrow, 15.0, NSFontWeightMedium, 0.52);
+        double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+        NSFont *f = [NSFont systemFontOfSize:15.0 weight:NSFontWeightMedium];
+        CGFloat y = cardY + cardH - 34.0 - f.capHeight * 0.5;
+        CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+        CGContextSetTextPosition(ctx, cardX + (cardW - w) * 0.5, y);
+        CTLineDraw(line, ctx);
+        CFRelease(line);
+    }
+
+    /* Row 2: Live green dot + "shoed · 3 sessions running" */
+    if (status.length > 0) {
+        CTLineRef line = create_line(status, 22.0, NSFontWeightSemibold, 0.95);
+        double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+        const CGFloat dotD = 10.0;
+        const CGFloat dotGap = 11.0;
+        const CGFloat totalW = dotD + dotGap + w;
+        const CGFloat startX = cardX + (cardW - totalW) * 0.5;
+        NSFont *f = [NSFont systemFontOfSize:22.0 weight:NSFontWeightSemibold];
+        const CGFloat centerY = cardY + cardH * 0.5;
+
+        /* Subtle green halo + crisp live dot */
+        CGContextSetRGBFillColor(ctx, 0.188, 0.820, 0.345, 0.24);
+        CGContextFillEllipseInRect(ctx, CGRectMake(startX - 4.0, centerY - dotD * 0.5 - 4.0, dotD + 8.0, dotD + 8.0));
+        CGContextSetRGBFillColor(ctx, 0.188, 0.820, 0.345, 1.0);
+        CGContextFillEllipseInRect(ctx, CGRectMake(startX, centerY - dotD * 0.5, dotD, dotD));
+
+        CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+        CGContextSetTextPosition(ctx, startX + dotD + dotGap, centerY - f.capHeight * 0.5);
+        CTLineDraw(line, ctx);
+        CFRelease(line);
+    }
+
+    /* Row 3: Live monospace background ticker ("✓ job #06 running in background") */
+    if (detail.length > 0) {
+        NSColor *green = [NSColor colorWithSRGBRed:0.62 green:0.81 blue:0.42 alpha:0.95];
+        NSColor *muted = [NSColor colorWithWhite:0.78 alpha:0.86];
+        NSMutableAttributedString *as = [[NSMutableAttributedString alloc] init];
+        NSFont *mf = [NSFont monospacedSystemFontOfSize:15.0 weight:NSFontWeightRegular];
+        if ([detail hasPrefix:@"✓ "]) {
+            [as appendAttributedString:[[NSAttributedString alloc] initWithString:@"✓ " attributes:@{
+                NSFontAttributeName: mf,
+                NSForegroundColorAttributeName: green,
+            }]];
+            [as appendAttributedString:[[NSAttributedString alloc] initWithString:[detail substringFromIndex:2] attributes:@{
+                NSFontAttributeName: mf,
+                NSForegroundColorAttributeName: muted,
+            }]];
+        } else {
+            [as appendAttributedString:[[NSAttributedString alloc] initWithString:detail attributes:@{
+                NSFontAttributeName: mf,
+                NSForegroundColorAttributeName: muted,
+            }]];
+        }
+        CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);
+        double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+        CGFloat y = cardY + 30.0 - mf.capHeight * 0.5;
+        CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+        CGContextSetTextPosition(ctx, cardX + (cardW - w) * 0.5, y);
+        CTLineDraw(line, ctx);
+        CFRelease(line);
+    }
+
+    CGContextRestoreGState(ctx);
+}
+
 static void
 render_frame(CGContextRef ctx, CGColorSpaceRef cs, CGImageRef img,
              double winAlpha, double zoom, double focusX, double focusY,
-             NSString *caption, NSArray<NSString *> *keys, double capAlpha)
+             NSString *caption, NSArray<NSString *> *keys, double capAlpha,
+             NSDictionary *overlay, double overlayAlpha)
 {
     draw_backdrop(ctx, cs);
 
@@ -236,6 +356,7 @@ render_frame(CGContextRef ctx, CGColorSpaceRef cs, CGImageRef img,
         CGContextRestoreGState(ctx);
     }
 
+    draw_detached_card(ctx, overlay, overlayAlpha);
     draw_caption_pill(ctx, caption, keys, capAlpha);
 }
 
@@ -292,7 +413,7 @@ main(int argc, const char **argv)
             double a0 = seg[@"alpha0"] ? [seg[@"alpha0"] doubleValue] : 1.0;
             double a1 = seg[@"alpha1"] ? [seg[@"alpha1"] doubleValue] : a0;
             render_frame(ctx, cs, img, lerp(a0, a1, et), lerp(z0, z1, et), fx, fy,
-                         seg[@"caption"], seg[@"keys"], 1.0);
+                         seg[@"caption"], seg[@"keys"], 1.0, nil, 0.0);
             CGImageRef cg = CGBitmapContextCreateImage(ctx);
             NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:cg];
             NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
@@ -324,6 +445,9 @@ main(int argc, const char **argv)
             NSArray<NSString *> *keys = [seg[@"keys"] isKindOfClass:[NSArray class]] ? seg[@"keys"] : nil;
             double ca0 = seg[@"capAlpha0"] ? [seg[@"capAlpha0"] doubleValue] : 1.0;
             double ca1 = seg[@"capAlpha1"] ? [seg[@"capAlpha1"] doubleValue] : ca0;
+            NSDictionary *overlay = [seg[@"overlay"] isKindOfClass:[NSDictionary class]] ? seg[@"overlay"] : nil;
+            double oa0 = overlay && overlay[@"alpha0"] ? [overlay[@"alpha0"] doubleValue] : 1.0;
+            double oa1 = overlay && overlay[@"alpha1"] ? [overlay[@"alpha1"] doubleValue] : oa0;
 
             for (NSInteger f = 0; f < frames; f++) {
                 double t = frames > 1 ? (double)f / (double)(frames - 1) : 1.0;
@@ -335,7 +459,9 @@ main(int argc, const char **argv)
                     lerp(fx0, fx1, et),
                     lerp(fy0, fy1, et),
                     caption, keys,
-                    lerp(ca0, ca1, et));
+                    lerp(ca0, ca1, et),
+                    overlay,
+                    lerp(oa0, oa1, et));
                 if (fwrite(buf, 1, frameBytes, stdout) != frameBytes) {
                     fprintf(stderr, "capture-compose: stdout write failed\n");
                     return 1;

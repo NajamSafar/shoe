@@ -550,18 +550,54 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         # Fade out as Shoe quits (real Cmd+Q!)
         img_before_quit = next_frame(sess)
         storyboard.append({
-            "image": img_before_quit, "frames": 24,
+            "image": img_before_quit, "frames": 22,
             "alpha0": 1.0, "alpha1": 0.0,
             "caption": "Start a job, then quit Shoe.", "keys": ["⌘", "Q"],
         })
 
         sess.quit_shoe()
-        # Hold on dark studio canvas while shoed keeps the job ticking!
+        # Show clear detached shoed status card while shoed keeps the real job ticking!
         time.sleep(1.5)
         storyboard.append({
-            "image": None, "frames": 48,
-            "caption": "Sessions keep running in shoed.", "keys": [],
-            "capAlpha0": 0.0, "capAlpha1": 1.0,
+            "image": None, "frames": 18,
+            "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
+            "capAlpha0": 1.0, "capAlpha1": 1.0,
+            "overlay": {
+                "eyebrow": "Shoe quit · ⌘Q",
+                "status": "shoed · 3 sessions alive",
+                "detail": "✓ job #05  running in background",
+                "alpha0": 0.0, "alpha1": 1.0,
+            },
+        })
+        storyboard.append({
+            "image": None, "frames": 24,
+            "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
+            "overlay": {
+                "eyebrow": "Shoe quit · ⌘Q",
+                "status": "shoed · 3 sessions alive",
+                "detail": "✓ job #06  running in background",
+                "alpha0": 1.0, "alpha1": 1.0,
+            },
+        })
+        storyboard.append({
+            "image": None, "frames": 24,
+            "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
+            "overlay": {
+                "eyebrow": "Shoe quit · ⌘Q",
+                "status": "shoed · 3 sessions alive",
+                "detail": "✓ job #07  running in background",
+                "alpha0": 1.0, "alpha1": 1.0,
+            },
+        })
+        storyboard.append({
+            "image": None, "frames": 16,
+            "caption": "Shoe quit. Sessions keep running in shoed.", "keys": [],
+            "overlay": {
+                "eyebrow": "Shoe quit · ⌘Q",
+                "status": "shoed · 3 sessions alive",
+                "detail": "✓ job #08  running in background",
+                "alpha0": 1.0, "alpha1": 0.0,
+            },
         })
 
         # Reopen Shoe attached to the SAME shoed socket!
