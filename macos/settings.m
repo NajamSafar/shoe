@@ -590,7 +590,7 @@ submenu(NSMenu *menu, NSString *title)
                        section:@"main" key:@"macos-focus-follows-mouse"]];
 
     /* (macos/tabs.m) */
-    if (@available(macOS 26, *)) {
+    {
         const BOOL tabs = conf->macos.titlebar_style == MACOS_TITLEBAR_TABS;
         [menu addItem:[self item:@"Tabs in the Titlebar (New Windows)" on:tabs
                              set:@[assign(@"main", @"macos-titlebar-style", tabs ? @"native" : @"tabs")]]];

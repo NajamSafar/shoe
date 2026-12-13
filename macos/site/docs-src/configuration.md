@@ -64,7 +64,7 @@ All options below belong under the `[main]` section of `shoe.ini`.
 | `macos-confirm-close` | `yes`, `no` | `yes` | Prompts before closing a window or pane that has a running foreground program. |
 | `macos-split-animations` | `yes`, `no` | `yes` | Animates opening, closing, and zooming splits. |
 | `macos-focus-follows-mouse` | `yes`, `no` | `no` | Focuses splits automatically when moving the mouse pointer over them. |
-| `macos-titlebar-style` | `tabs`, `native` | `tabs` | Places tabs directly in the titlebar on macOS 26+ (`tabs`) or uses a separate native tab bar (`native`). Applies to new windows. |
+| `macos-titlebar-style` | `tabs`, `native` | `tabs` | Places tabs directly in the titlebar on macOS 14+ (`tabs`) or uses a separate native tab bar (`native`). Applies to new windows. |
 | `macos-sessions` | `yes`, `no` | `yes` | Runs new terminals inside persistent `shoed` sessions. Applies to new windows. |
 | `macos-program-resume` | `yes`, `no` | `yes` | Allows programs to report a resume command via OSC 7577 so they come back automatically inside your shell after a Mac restart. Applies to new windows. |
 | `macos-shell-integration` | `yes`, `no` | `yes` | Automatically injects Shoe's built-in shell integration for `zsh`, `bash`, and `fish`. Applies to new windows. |

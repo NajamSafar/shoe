@@ -26,8 +26,8 @@
  *   it's macOS' own, below the titlebar. There's no API for
  *   that: like Ghostty (TitlebarTabsTahoeTerminalWindow.swift), this
  *   moves AppKit's own (private) views of the titlebar, found by their
- *   class names. macOS 26 and later; before, the tab bar stays below the
- *   titlebar. Should a macOS update change those views, the tab bar may
+ *   class names. macOS 26 and later as Ghostty's Tahoe window; macOS 14
+ *   and 15 as its Ventura one (the same views, without the glass). Should a macOS update change those views, the tab bar may
  *   end up below the titlebar again; nothing else depends on it.
  */
 
@@ -275,10 +275,8 @@ find_superview(NSView *view, NSString *name)
                     relabel_soon();
                 }];
 
-    if (@available(macOS 26, *)) {
-        if (titlebar_tabs)
-            [self setUpTitlebarTabs];
-    }
+    if (titlebar_tabs)
+        [self setUpTitlebarTabs];
 
     if (!_titlebarTabs)
         [self updateWaitingIndicator];
@@ -454,7 +452,7 @@ find_superview(NSView *view, NSString *name)
  * macos-titlebar-style=tabs
  */
 
-- (void)setUpTitlebarTabs API_AVAILABLE(macos(26))
+- (void)setUpTitlebarTabs
 {
     _titlebarTabs = YES;
 
@@ -738,7 +736,7 @@ find_superview(NSView *view, NSString *name)
     _tabBarConstraints = @[
         _tabBarLeft,
         [clip.rightAnchor constraintEqualToAnchor:toolbar.rightAnchor],
-        [clip.topAnchor constraintEqualToAnchor:toolbar.topAnchor constant:2],
+        [clip.topAnchor constraintEqualToAnchor:toolbar.topAnchor constant:[self tabBarTopOffset]],
         [clip.heightAnchor constraintEqualToAnchor:toolbar.heightAnchor],
         [accessory.leftAnchor constraintEqualToAnchor:clip.leftAnchor],
         [accessory.rightAnchor constraintEqualToAnchor:clip.rightAnchor],
@@ -764,6 +762,14 @@ find_superview(NSView *view, NSString *name)
                         [weak_self setUpTabBar];
                     });
                 }];
+}
+
+/* macOS 26's tab bar sits 2pt lower; before, it fills the toolbar */
+- (CGFloat)tabBarTopOffset
+{
+    if (@available(macOS 26, *))
+        return 2;
+    return 0;
 }
 
 /* The titlebar has the terminal's background color, and appearance */
@@ -805,6 +811,14 @@ find_superview(NSView *view, NSString *name)
 
     /* It has a color of its own */
     find_view(container, @"NSTitlebarBackgroundView").hidden = YES;
+
+    /* Before macOS 26: the tab bar draws a background of its own */
+    if (@available(macOS 26, *)) {
+    } else {
+        NSView *tab_bar = find_view(titlebar, @"NSTabBar");
+        tab_bar.wantsLayer = YES;
+        tab_bar.layer.backgroundColor = _titlebarColor.CGColor;
+    }
 
     /* macOS 27: the tab bar's glass is less opaque (AppKit resets it, e.g. with a new tab) */
     if (@available(macOS 27, *)) {

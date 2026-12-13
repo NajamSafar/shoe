@@ -1,0 +1,51 @@
+name: Fork build (titlebar tabs on macOS 14+)
+
+on:
+  push:
+    branches: [titlebar-tabs-macos15]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install build tools
+        run: brew install meson ninja bison
+
+      - name: Build (Apple Silicon and Intel)
+        run: |
+          meson setup build --native-file macos/native.ini --buildtype=release
+          ninja -C build
+          meson setup build-x86_64 --native-file macos/native.ini --cross-file macos/x86_64.ini --buildtype=release
+          ninja -C build-x86_64
+
+      - name: Universal Shoe.app
+        run: |
+          app=$(find build -maxdepth 3 -name Shoe.app -type d | head -1)
+          app86=$(find build-x86_64 -maxdepth 3 -name Shoe.app -type d | head -1)
+          mkdir dist && cp -R "$app" dist/Shoe.app
+          for bin in dist/Shoe.app/Contents/MacOS/*; do
+            name=$(basename "$bin")
+            lipo -create "$bin" "$app86/Contents/MacOS/$name" -output "$bin.u" && mv "$bin.u" "$bin"
+          done
+          codesign --force --deep --sign - --timestamp=none dist/Shoe.app
+          (cd dist && ditto -c -k --keepParent Shoe.app Shoe-titlebar-tabs.zip)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shoe-titlebar-tabs
+          path: dist/Shoe-titlebar-tabs.zip
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="titlebar-tabs-$(date +%Y%m%d)-${GITHUB_SHA::7}"
+          gh release create "$tag" dist/Shoe-titlebar-tabs.zip --target "$GITHUB_SHA" \
+            --title "Shoe with titlebar tabs on macOS 14/15 ($tag)" \
+            --notes "Unsigned (ad-hoc) build: right-click Shoe.app > Open the first time, or run: xattr -dr com.apple.quarantine /Applications/Shoe.app" --prerelease

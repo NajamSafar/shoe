@@ -11,7 +11,7 @@ Shoe uses native AppKit windows, tabs, and split containers so scrolling, trackp
 
 - Create a tab in the current working directory with <kbd>⌘T</kbd>.
 - Switch tabs with <kbd>⌘{</kbd> and <kbd>⌘}</kbd>, or reorder them with <kbd>⌥⌘{</kbd> and <kbd>⌥⌘}</kbd>.
-- On macOS 26+, Shoe defaults to compact **titlebar tabs** (`macos-titlebar-style=tabs`). Switch to standard separate tab bars via **Shoe › Settings › Tabs in the Titlebar (New Windows)** or `macos-titlebar-style=native`.
+- On macOS 14+, Shoe defaults to compact **titlebar tabs** (`macos-titlebar-style=tabs`). Switch to standard separate tab bars via **Shoe › Settings › Tabs in the Titlebar (New Windows)** or `macos-titlebar-style=native`.
 
 ## Splits
 
