@@ -524,6 +524,7 @@ def render_sidebar(pages: list[Page], current: Page) -> str:
             is_cur = p.slug == current.slug
             active = ' aria-current="page"' if is_cur else ""
             cls = "side-link is-active" if is_cur else "side-link"
+            vt_id = p.slug or "overview"
 
             sub_toc = ""
             if is_cur and current.headings:
@@ -531,15 +532,16 @@ def render_sidebar(pages: list[Page], current: Page) -> str:
                     f'<li><a class="side-sub-link" href="#{h.slug}">{html.escape(h.text)}</a></li>'
                     for h in current.headings
                 )
-                sub_toc = f'<ul class="side-toc" id="toc-list">{sub_items}</ul>'
+                sub_toc = f'<ul class="side-toc" id="toc-list" style="--vt:side-toc-{vt_id}">{sub_items}</ul>'
 
             items.append(
-                f'<li><a class="{cls}" href="{p.href_from(current)}"{active}>{html.escape(p.title)}</a>{sub_toc}</li>'
+                f'<li><a class="{cls}" style="--vt:side-p-{vt_id}" href="{p.href_from(current)}"{active}>{html.escape(p.title)}</a>{sub_toc}</li>'
             )
 
         # Keep the first ("Start") group unlabeled for calm minimalism, just like Rex
+        sec_slug = slugify(section, {})
         heading_html = (
-            "" if sec_idx == 0 else f'<h2 class="side-heading">{html.escape(section)}</h2>'
+            "" if sec_idx == 0 else f'<h2 class="side-heading" style="--vt:side-h-{sec_slug}">{html.escape(section)}</h2>'
         )
         blocks.append(f'<div class="side-group">{heading_html}<ul>{"".join(items)}</ul></div>')
     return "\n".join(blocks)
@@ -717,30 +719,56 @@ html { scroll-padding-top: 32px; }
 body { font-size: 15px; line-height: 1.68; }
 .docs-menu-btn { display: none; }
 
-/* Keep sidebar rock-solid across Docs <-> Docs while fading smoothly on Home <-> Docs */
+/* Per-item accordion View Transitions for the desktop sidebar (no overlapping full-sidebar snapshot) */
 @media (min-width: 901px) {
-  .sidebar { view-transition-name: docs-sidebar; }
+  .search-pill { view-transition-name: side-search; view-transition-class: side-row; }
+  .side-heading,
+  .side-link { view-transition-name: var(--vt); view-transition-class: side-row; }
+  .side-toc { view-transition-name: var(--vt); view-transition-class: side-toc; }
   .content { view-transition-name: docs-content; }
 }
-::view-transition-group(docs-sidebar) {
-  animation-duration: 0.01ms;
+::view-transition-group(.side-row) {
+  animation-duration: 240ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
-::view-transition-old(docs-sidebar),
-::view-transition-new(docs-sidebar) {
-  animation: none;
+::view-transition-old(.side-row),
+::view-transition-new(.side-row) {
+  height: 100%;
+  width: 100%;
+  object-fit: none;
+  object-position: left center;
+  animation-duration: 180ms;
+  animation-timing-function: linear;
+}
+::view-transition-old(.side-row):only-child {
   mix-blend-mode: normal;
+  animation: 150ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-out;
 }
-::view-transition-old(docs-sidebar):only-child {
-  animation: 160ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-out;
+::view-transition-new(.side-row):only-child {
+  mix-blend-mode: normal;
+  animation: 210ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-in;
 }
-::view-transition-new(docs-sidebar):only-child {
-  animation: 220ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-in;
+::view-transition-old(.side-toc) {
+  mix-blend-mode: normal;
+  animation: 110ms cubic-bezier(0.22, 1, 0.36, 1) both vt-toc-out;
+}
+::view-transition-new(.side-toc) {
+  mix-blend-mode: normal;
+  animation: 210ms cubic-bezier(0.22, 1, 0.36, 1) 45ms both vt-toc-in;
 }
 ::view-transition-old(docs-content) {
   animation: 140ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-out;
 }
 ::view-transition-new(docs-content) {
   animation: 200ms cubic-bezier(0.22, 1, 0.36, 1) both vt-fade-in;
+}
+@keyframes vt-toc-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-4px); }
+}
+@keyframes vt-toc-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 /* ---------- 2-COLUMN SHELL ---------- */
