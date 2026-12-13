@@ -437,6 +437,7 @@ shoe = executable(
   'hints.c', 'hints.h',
   'connections.m',
   'palette.m',
+  'switcher.m',
   'ports.m', 'ports.h',
   'upload.m', 'upload.h',
   'login.m',

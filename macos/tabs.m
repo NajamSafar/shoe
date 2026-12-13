@@ -35,6 +35,7 @@
 - (instancetype)initWithContentRect:(NSRect)rect titlebarTabs:(BOOL)titlebar_tabs;
 - (void)relabel;
 - (void)setStatus:(enum status_state)state progress:(int)progress toolTip:(NSString *)tip;
+- (void)setWaitingState:(enum status_state)state count:(NSUInteger)count detail:(NSString *)detail;
 - (void)setTitlebarColor:(NSColor *)color;
 @end
 
@@ -121,6 +122,97 @@ find_superview(NSView *view, NSString *name)
 
 @end
 
+/* Quiet titlebar button for Switch Terminal (fixed size + subtle corner status dot) */
+@interface FootSwitcherButton : NSButton
+@property (nonatomic) BOOL hovered;
+@property (nonatomic) NSColor *dotColor;
+@property (nonatomic) NSColor *cutoutColor;
+@end
+
+@implementation FootSwitcherButton {
+    NSTrackingArea *_tracking;
+    CALayer *_dot;
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if (_tracking != nil)
+        [self removeTrackingArea:_tracking];
+    _tracking = [[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp |
+                      NSTrackingInVisibleRect)
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:_tracking];
+}
+
+- (void)layout
+{
+    [super layout];
+    if (_dot != nil)
+        _dot.frame = [self backingAlignedRect:NSMakeRect(NSWidth(self.bounds) - 9.0, 2.0, 7.0, 7.0)
+                                      options:NSAlignAllEdgesNearest];
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self refreshAppearance];
+}
+
+- (void)viewDidChangeBackingProperties
+{
+    [super viewDidChangeBackingProperties];
+    self.needsLayout = YES;
+    [self refreshAppearance];
+}
+
+- (void)refreshAppearance
+{
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        self.layer.backgroundColor = self.hovered
+            ? [NSColor.labelColor colorWithAlphaComponent:0.09].CGColor
+            : NSColor.clearColor.CGColor;
+        self.contentTintColor = self.hovered ? NSColor.labelColor : NSColor.secondaryLabelColor;
+
+        if (self.dotColor != nil) {
+            if (_dot == nil) {
+                _dot = [CALayer layer];
+                _dot.borderWidth = 1.25;
+                _dot.zPosition = 10;
+                [self.layer addSublayer:_dot];
+            }
+            const NSRect r = [self backingAlignedRect:NSMakeRect(NSWidth(self.bounds) - 9.0, 2.0, 7.0, 7.0)
+                                              options:NSAlignAllEdgesNearest];
+            _dot.frame = r;
+            _dot.cornerRadius = NSHeight(r) / 2.0;
+            _dot.contentsScale = self.window.backingScaleFactor > 0 ? self.window.backingScaleFactor : 2.0;
+            _dot.backgroundColor = self.dotColor.CGColor;
+            _dot.borderColor = (self.cutoutColor != nil
+                                ? self.cutoutColor : NSColor.windowBackgroundColor).CGColor;
+            _dot.hidden = NO;
+        } else if (_dot != nil) {
+            _dot.hidden = YES;
+        }
+    }];
+}
+
+- (void)mouseEntered:(NSEvent *)event
+{
+    self.hovered = YES;
+    [self refreshAppearance];
+}
+
+- (void)mouseExited:(NSEvent *)event
+{
+    self.hovered = NO;
+    [self refreshAppearance];
+}
+
+@end
+
 @implementation FootWindow {
     NSTextField *_shortcut;
     id _shortcutObserver;
@@ -140,7 +232,16 @@ find_superview(NSView *view, NSString *name)
     __weak NSView *_tabBarClip;
     __weak NSView *_tabBarAccessory;
     NSArray<NSLayoutConstraint *> *_tabBarConstraints;
+    NSLayoutConstraint *_tabBarLeft;
     NSArray<id> *_fullScreenObservers;
+
+    /* Titlebar Switch Terminal button (fixed icon + subtle corner status dot) */
+    enum status_state _waitingState;
+    NSUInteger _waitingCount;
+    NSString *_waitingDetail;
+    FootSwitcherButton *_waitingButton;
+    NSTitlebarAccessoryViewController *_waitingAccessory;
+    BOOL _waitingReady;
 }
 
 - (instancetype)initWithContentRect:(NSRect)rect titlebarTabs:(BOOL)titlebar_tabs
@@ -178,6 +279,9 @@ find_superview(NSView *view, NSString *name)
         if (titlebar_tabs)
             [self setUpTitlebarTabs];
     }
+
+    if (!_titlebarTabs)
+        [self updateWaitingIndicator];
 
     return self;
 }
@@ -477,6 +581,7 @@ find_superview(NSView *view, NSString *name)
         __weak FootWindow *weak_self = self;
         perform_soon(^{
             [weak_self updateTitlebar];
+            [weak_self updateWaitingIndicator];
         });
     }
 }
@@ -566,6 +671,7 @@ find_superview(NSView *view, NSString *name)
 {
     [NSLayoutConstraint deactivateConstraints:_tabBarConstraints];
     _tabBarConstraints = nil;
+    _tabBarLeft = nil;
 
     _tabBarClip.translatesAutoresizingMaskIntoConstraints = YES;
     _tabBarAccessory.translatesAutoresizingMaskIntoConstraints = YES;
@@ -578,6 +684,13 @@ find_superview(NSView *view, NSString *name)
     if (_tabBarObserver != nil)
         [NSNotificationCenter.defaultCenter removeObserver:_tabBarObserver];
     _tabBarObserver = nil;
+}
+
+#define SWITCHER_BUTTON_WIDTH 26
+
+- (CGFloat)tabBarLeftOffset
+{
+    return WINDOW_BUTTONS_WIDTH + 14 + SWITCHER_BUTTON_WIDTH + 2;
 }
 
 /*
@@ -620,8 +733,10 @@ find_superview(NSView *view, NSString *name)
     _tabBarClip = clip;
     _tabBarAccessory = accessory;
 
+    _tabBarLeft = [clip.leftAnchor constraintEqualToAnchor:toolbar.leftAnchor
+                                                  constant:[self tabBarLeftOffset]];
     _tabBarConstraints = @[
-        [clip.leftAnchor constraintEqualToAnchor:toolbar.leftAnchor constant:WINDOW_BUTTONS_WIDTH],
+        _tabBarLeft,
         [clip.rightAnchor constraintEqualToAnchor:toolbar.rightAnchor],
         [clip.topAnchor constraintEqualToAnchor:toolbar.topAnchor constant:2],
         [clip.heightAnchor constraintEqualToAnchor:toolbar.heightAnchor],
@@ -666,6 +781,10 @@ find_superview(NSView *view, NSString *name)
         light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
 
     [self updateTitlebar];
+    if (_waitingButton != nil) {
+        _waitingButton.cutoutColor = color;
+        [_waitingButton refreshAppearance];
+    }
 }
 
 - (void)updateTitlebar
@@ -697,6 +816,108 @@ find_superview(NSView *view, NSString *name)
     }
 }
 
+- (void)waitingButtonPressed:(id)sender
+{
+    switcher_toggle();
+}
+
+- (void)setWaitingState:(enum status_state)state count:(NSUInteger)count detail:(NSString *)detail
+{
+    const BOOL same_detail = (_waitingDetail == detail) ||
+        (_waitingDetail != nil && [detail isEqualToString:_waitingDetail]);
+    if (_waitingReady && _waitingState == state && _waitingCount == count && same_detail)
+        return;
+
+    _waitingState = state;
+    _waitingCount = count;
+    _waitingDetail = [detail copy];
+    [self updateWaitingIndicator];
+}
+
+- (void)updateWaitingIndicator
+{
+    if (_waitingButton == nil) {
+        FootSwitcherButton *btn = [[FootSwitcherButton alloc] init];
+        btn.title = @"";
+        btn.target = self;
+        btn.action = @selector(waitingButtonPressed:);
+        btn.bordered = NO;
+        btn.wantsLayer = YES;
+        btn.layer.cornerRadius = 11;
+        btn.layer.masksToBounds = YES;
+        btn.refusesFirstResponder = YES;
+        btn.translatesAutoresizingMaskIntoConstraints = NO;
+
+        NSImage *img = [NSImage imageWithSystemSymbolName:@"square.stack"
+                                 accessibilityDescription:@"Switch Terminal"];
+        NSImageSymbolConfiguration *cfg =
+            [NSImageSymbolConfiguration configurationWithPointSize:12.5 weight:NSFontWeightMedium];
+        btn.image = [img imageWithSymbolConfiguration:cfg];
+        btn.imagePosition = NSImageOnly;
+        _waitingButton = btn;
+    }
+
+    const BOOL waiting = _waitingCount > 0 && _waitingState != STATUS_NONE;
+    if (waiting) {
+        NSColor *color = NSColor.systemOrangeColor;
+        switch (_waitingState) {
+        case STATUS_BLOCKED: color = NSColor.systemOrangeColor; break;
+        case STATUS_ERROR:   color = NSColor.systemRedColor; break;
+        case STATUS_DONE:    color = NSColor.systemGreenColor; break;
+        default: break;
+        }
+        _waitingButton.dotColor = color;
+        _waitingButton.toolTip = _waitingDetail.length > 0
+            ? [NSString stringWithFormat:@"Switch Terminal (⌘P) · %@", _waitingDetail]
+            : @"Switch Terminal (⌘P)";
+    } else {
+        _waitingButton.dotColor = nil;
+        _waitingButton.toolTip = @"Switch Terminal (⌘P)";
+    }
+    _waitingButton.cutoutColor = _titlebarColor;
+    [_waitingButton refreshAppearance];
+
+    if (_titlebarTabs) {
+        NSView *titlebar = [self titlebarView];
+        if (titlebar == nil)
+            return;
+
+        if (_waitingButton.superview != titlebar) {
+            [_waitingButton removeFromSuperview];
+            [titlebar addSubview:_waitingButton];
+            [NSLayoutConstraint activateConstraints:@[
+                [_waitingButton.leftAnchor constraintEqualToAnchor:titlebar.leftAnchor
+                                                          constant:WINDOW_BUTTONS_WIDTH + 14],
+                [_waitingButton.centerYAnchor constraintEqualToAnchor:titlebar.centerYAnchor],
+                [_waitingButton.widthAnchor constraintEqualToConstant:SWITCHER_BUTTON_WIDTH],
+                [_waitingButton.heightAnchor constraintEqualToConstant:22],
+            ]];
+        }
+        _waitingButton.hidden = NO;
+    } else {
+        if (_waitingAccessory == nil) {
+            NSView *wrap = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, SWITCHER_BUTTON_WIDTH + 12, 28)];
+            [_waitingButton removeFromSuperview];
+            [wrap addSubview:_waitingButton];
+            [NSLayoutConstraint activateConstraints:@[
+                [_waitingButton.centerYAnchor constraintEqualToAnchor:wrap.centerYAnchor],
+                [_waitingButton.leadingAnchor constraintEqualToAnchor:wrap.leadingAnchor constant:4],
+                [_waitingButton.trailingAnchor constraintEqualToAnchor:wrap.trailingAnchor constant:-8],
+                [_waitingButton.widthAnchor constraintEqualToConstant:SWITCHER_BUTTON_WIDTH],
+                [_waitingButton.heightAnchor constraintEqualToConstant:22],
+            ]];
+
+            NSTitlebarAccessoryViewController *acc = [[NSTitlebarAccessoryViewController alloc] init];
+            acc.view = wrap;
+            acc.layoutAttribute = NSLayoutAttributeRight;
+            _waitingAccessory = acc;
+            [self addTitlebarAccessoryViewController:acc];
+        }
+        _waitingButton.hidden = NO;
+    }
+    _waitingReady = YES;
+}
+
 @end
 
 /*
@@ -714,6 +935,13 @@ tabs_window_set_status(NSWindow *window, int state, int progress, NSString *tip)
 {
     if ([window isKindOfClass:[FootWindow class]])
         [(FootWindow *)window setStatus:state progress:progress toolTip:tip];
+}
+
+void
+tabs_window_set_waiting(NSWindow *window, int state, NSUInteger count, NSString *detail)
+{
+    if ([window isKindOfClass:[FootWindow class]])
+        [(FootWindow *)window setWaitingState:state count:count detail:detail];
 }
 
 void

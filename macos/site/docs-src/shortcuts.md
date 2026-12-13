@@ -62,6 +62,7 @@ Quit Shoe=none
 | <kbd>⌘{</kbd> / <kbd>⌘}</kbd> | Show Previous / Next Tab |
 | <kbd>⌥⌘{</kbd> / <kbd>⌥⌘}</kbd> | Move Tab Left / Right |
 | <kbd>⇧⌘K</kbd> | Show SSH Connections & Forwarded Ports |
+| <kbd>⌘P</kbd> | Switch Terminal (fuzzy switcher across all windows, tabs, splits, and remotes) |
 | <kbd>⇧⌘U</kbd> | Show Next Waiting Terminal (blocked, done, or error) |
 | <kbd>⌥`</kbd> | Toggle Global Quake Terminal (from any app) |
 | <kbd>⌃⌘F</kbd> | Toggle Full Screen |

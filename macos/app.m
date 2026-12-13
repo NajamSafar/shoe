@@ -1343,6 +1343,8 @@ create_menu(void)
                                 cmd | NSEventModifierFlagOption)];
         [menu addItem:menu_item(@"Move Tab Right", @selector(moveTabRight:), @"}",
                                 cmd | NSEventModifierFlagOption)];
+        /* Fuzzy switcher across all open windows, tabs, splits, and remotes */
+        [menu addItem:menu_item(@"Switch Terminal", @selector(showTerminalSwitcher:), @"p", cmd)];
         /* Where a program waits for the user, is done or failed (status-view.m) */
         [menu addItem:menu_item(@"Show Next Waiting Terminal",
                                 @selector(showNextWaitingTerminal:), @"U", cmd)];
@@ -1564,6 +1566,11 @@ has_regular_window(void)
     palette_toggle();
 }
 
+- (void)showTerminalSwitcher:(id)sender
+{
+    switcher_toggle();
+}
+
 - (void)showNextWaitingTerminal:(id)sender
 {
     if (!status_view_next(true))
@@ -1700,6 +1707,9 @@ app_remove_footd(NSString *host)
         item.title = quake_item_title();
         return app.quake != NULL;
     }
+
+    if (item.action == @selector(showTerminalSwitcher:))
+        return app.wayl != NULL && tll_length(app.wayl->terms) > 0;
 
     if (item.action == @selector(showNextWaitingTerminal:))
         return status_view_next(false);

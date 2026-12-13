@@ -330,6 +330,10 @@ struct wl_window {
     /* For foot @ (macos/control.m): the pane's ID; 0: none yet */
     uint32_t control_id;
 
+    /* Most-recently-focused order and unique ID for Window > Switch Terminal (macos/switcher.m) */
+    uint64_t focus_serial;
+    uint64_t switcher_id;
+
     /* Shown without taking the focus (app_keep_focus(), when it was created) */
     bool keep_focus;
 

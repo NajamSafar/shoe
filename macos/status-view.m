@@ -46,7 +46,11 @@ update(void)
 
     /* Each window's most urgent */
     NSMapTable<NSWindow *, NSValue *> *shown = [NSMapTable strongToStrongObjectsMapTable];
-    NSUInteger waiting = 0;
+    NSUInteger waiting = 0, blocked = 0, errors = 0, done = 0;
+    enum status_state waiting_state = STATUS_NONE;
+    static const int urgency[] = {
+        [STATUS_BLOCKED] = 4, [STATUS_ERROR] = 3, [STATUS_WORKING] = 2, [STATUS_DONE] = 1,
+    };
 
     tll_foreach(wayl->terms, it) {
         const struct terminal *term = it->item;
@@ -61,6 +65,14 @@ update(void)
             (seat == NULL || seat->kbd_focus != term))
         {
             waiting++;
+            if (status.state == STATUS_BLOCKED)
+                blocked++;
+            else if (status.state == STATUS_ERROR)
+                errors++;
+            else if (status.state == STATUS_DONE)
+                done++;
+            if (urgency[status.state] > urgency[waiting_state])
+                waiting_state = status.state;
         }
 
         NSWindow *window = (__bridge NSWindow *)win->nswindow;
@@ -71,9 +83,6 @@ update(void)
             [value getValue:&other size:sizeof(other)];
 
             /* (As status_get(): who waits, what failed, what works, what's done) */
-            static const int urgency[] = {
-                [STATUS_BLOCKED] = 4, [STATUS_ERROR] = 3, [STATUS_WORKING] = 2, [STATUS_DONE] = 1,
-            };
             if (urgency[other.state] >= urgency[status.state])
                 continue;
         }
@@ -82,25 +91,41 @@ update(void)
                   forKey:window];
     }
 
+    NSString *waiting_detail = nil;
+    if (waiting > 0) {
+        NSMutableArray<NSString *> *parts = [NSMutableArray array];
+        if (blocked > 0)
+            [parts addObject:[NSString stringWithFormat:@"%lu waiting", (unsigned long)blocked]];
+        if (errors > 0)
+            [parts addObject:[NSString stringWithFormat:@"%lu %@", (unsigned long)errors,
+                              errors == 1 ? @"error" : @"errors"]];
+        if (done > 0)
+            [parts addObject:[NSString stringWithFormat:@"%lu done", (unsigned long)done]];
+        waiting_detail = [parts componentsJoinedByString:@", "];
+    }
+
     for (NSWindow *window in NSApp.windows) {
         NSValue *value = [shown objectForKey:window];
         if (value == nil) {
             tabs_window_set_status(window, STATUS_NONE, -1, nil);
-            continue;
+        } else {
+            struct status_record status;
+            [value getValue:&status size:sizeof(status)];
+
+            const char *text = text_of(&status);
+            tabs_window_set_status(window, status.state, status.progress,
+                                   text != NULL ? [NSString stringWithUTF8String:text] : nil);
         }
-
-        struct status_record status;
-        [value getValue:&status size:sizeof(status)];
-
-        const char *text = text_of(&status);
-        tabs_window_set_status(window, status.state, status.progress,
-                               text != NULL ? [NSString stringWithUTF8String:text] : nil);
+        tabs_window_set_waiting(window, waiting_state, waiting, waiting_detail);
     }
 
     NSString *badge = waiting > 0 ? [NSString stringWithFormat:@"%lu", (unsigned long)waiting] : nil;
     NSDockTile *dock = NSApp.dockTile;
     if (!(badge == dock.badgeLabel || [badge isEqualToString:dock.badgeLabel]))
         dock.badgeLabel = badge;
+
+    if (switcher_is_open())
+        switcher_refresh();
 }
 
 /* Once back in the run loop, once (the terminals' lists and focus are as they'll be) */
@@ -136,8 +161,14 @@ void
 status_view_focused(struct wl_window *win)
 {
     const struct seat *seat = app_seat();
-    if (win->term != NULL && seat != NULL && seat->kbd_focus == win->term)
+    if (win->term != NULL && seat != NULL && seat->kbd_focus == win->term) {
+        switcher_note_focus(win);
         seen(win->term);
+    } else if (win->term != NULL && (seat == NULL || seat->kbd_focus == NULL) &&
+               win->splits != NULL && ((__bridge FootSplitView *)win->splits).focused == win)
+    {
+        switcher_note_focus(win);
+    }
     status_view_update();
 }
 

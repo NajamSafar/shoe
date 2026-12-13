@@ -255,6 +255,36 @@ palette(NSString *text, BOOL open)
     fprintf(stderr, "smoke-driver: no command palette\n");
 }
 
+static void
+switcher(NSString *text)
+{
+    [NSApp tryToPerform:NSSelectorFromString(@"showTerminalSwitcher:") with:nil];
+
+    for (NSWindow *window in NSApp.windows) {
+        if (!window.isVisible ||
+            ![NSStringFromClass([window class]) isEqualToString:@"FootSwitcherPanel"])
+        {
+            continue;
+        }
+
+        for (NSView *view in window.contentView.subviews) {
+            if (![view isKindOfClass:[NSTextField class]])
+                continue;
+
+            NSTextField *field = (NSTextField *)view;
+            id<NSTextFieldDelegate> delegate = field.delegate;
+            field.stringValue = text;
+            [delegate controlTextDidChange:
+                [NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
+            [delegate control:field textView:(NSTextView *)field.currentEditor
+                doCommandBySelector:@selector(insertNewline:)];
+            return;
+        }
+    }
+
+    fprintf(stderr, "smoke-driver: no terminal switcher\n");
+}
+
 /*
  * A key is pressed, e.g. "cmd+shift+y", "delete", "escape": an event of
  * this application's only (nothing is posted to the system). The key is
@@ -497,6 +527,16 @@ poll_action(void)
 
     if ([action hasPrefix:@"paletteType "]) {
         palette([action substringFromIndex:12], NO);
+        return;
+    }
+
+    if ([action isEqualToString:@"switcher"]) {
+        switcher(@"");
+        return;
+    }
+
+    if ([action hasPrefix:@"switcher "]) {
+        switcher([action substringFromIndex:9]);
         return;
     }
 

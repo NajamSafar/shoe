@@ -131,7 +131,18 @@ NSString *connections_address(NSString *text);
  * machines and the themes too), found by typing. Opens it, or closes it.
  */
 void palette_toggle(void);
+void palette_close(void);
 bool palette_is_open(void);
+
+/*
+ * switcher.m: Window > Switch Terminal (Cmd+P): fuzzy switcher across
+ * all open windows, tabs, splits, remote sessions, and the Quake terminal.
+ */
+void switcher_toggle(void);
+void switcher_close(void);
+bool switcher_is_open(void);
+void switcher_note_focus(struct wl_window *win);
+void switcher_refresh(void);
 
 /*
  * A submenu's item with this tag: the titles of the submenus in it are
@@ -281,6 +292,12 @@ void quake_theme_changed(void);
 /* Shown, and has the keyboard focus (a toggle hides it) */
 bool quake_is_focused(void);
 
+/* Show and focus the quake terminal (and pane, if split) from Switch Terminal */
+void quake_show_pane(struct wl_window *win);
+
+/* Leave a visible quake terminal when switching to another Shoe window */
+void quake_leave(void);
+
 /*
  * hotkey.m: the quake terminal's global hotkey (macos-quake-hotkey);
  * sym 0 (XKB_KEY_NoSymbol): none
@@ -326,6 +343,7 @@ void tabs_window_colors_changed(struct wl_window *win);
  * the text, or nil; status.h)
  */
 void tabs_window_set_status(NSWindow *window, int state, int progress, NSString *tip);
+void tabs_window_set_waiting(NSWindow *window, int state, NSUInteger count, NSString *detail);
 
 /*
  * status-view.m: the pane got or lost the focus, or is gone: what its

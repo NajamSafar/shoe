@@ -1,5 +1,6 @@
 #import "app.h"
 #import "session-layout.h"
+#import "split-view.h"
 
 #import <QuartzCore/QuartzCore.h>
 
@@ -545,6 +546,34 @@ quake_window_configured(struct wl_window *win)
 }
 
 void
+quake_show_pane(struct wl_window *win)
+{
+    if (quake.term == NULL || quake.term->shutdown.in_progress ||
+        quake.term->window == NULL || !quake.term->window->is_configured)
+    {
+        return;
+    }
+
+    show();
+    if (win != NULL && win->splits != NULL)
+        [(__bridge FootSplitView *)win->splits focusPane:win];
+}
+
+void
+quake_leave(void)
+{
+    if (!quake.visible)
+        return;
+
+    /* Switching to another Shoe window: don't reactivate the pre-quake app */
+    quake.previous = nil;
+    if (quake.settings.auto_hide)
+        hide();
+    else
+        dim(nil, false);
+}
+
+void
 quake_window_became_key(struct wl_window *win)
 {
     /* While it slides in, it's placed (and dims) its screen already */
@@ -558,9 +587,12 @@ quake_window_resigned_key(struct wl_window *win)
     if (win->term != quake.term || !quake.visible || quake.sliding_in)
         return;
 
-    /* E.g. an alert, or the command palette */
-    if (((__bridge NSWindow *)win->nswindow).attachedSheet != nil || palette_is_open())
+    /* E.g. an alert, the command palette, or the terminal switcher */
+    if (((__bridge NSWindow *)win->nswindow).attachedSheet != nil ||
+        palette_is_open() || switcher_is_open())
+    {
         return;
+    }
 
     /* Without auto-hide, it stays, but not the dimming: the user works elsewhere */
     if (quake.settings.auto_hide)

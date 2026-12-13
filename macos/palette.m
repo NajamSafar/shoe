@@ -435,6 +435,8 @@ palette_run(FootCommand *command)
 
 - (void)show
 {
+    switcher_close();
+
     if (self.panel == nil)
         [self createPanel];
 
@@ -603,6 +605,13 @@ palette_pick(NSString *prompt, void (^picked)(FootCommand *command))
     palette.pick = picked;
     palette.prompt = prompt;
     [palette show];
+}
+
+void
+palette_close(void)
+{
+    if (palette != nil && palette.open)
+        [palette close];
 }
 
 bool

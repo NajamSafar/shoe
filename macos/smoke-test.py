@@ -1546,6 +1546,94 @@ class Tests:
         if t.foot.returncode != 0:
             raise Failure(f'foot: exit code {t.foot.returncode}\n{out}')
 
+    def test_switcher(self):
+        """Window > Switch Terminal (Cmd+P): fuzzy switcher across splits/tabs with status and MRU"""
+        t = self.Panes(self, 'switcher')
+        env = {'SHOE_CONTROL_SOCKET': os.path.join(t.tmp, 'c.sock')}
+        t.start(env=env)
+        out = ''
+
+        def ls():
+            return json.loads(run(self.foot, '@', 'ls', env=dict(ENV, **env)))
+
+        def focused_title():
+            for entry in ls():
+                if entry['focused']:
+                    return entry['title']
+            return None
+
+        def wait_focus(expected):
+            deadline = time.time() + TIMEOUT
+            while True:
+                cur = focused_title()
+                if cur == expected:
+                    return
+                if time.time() > deadline or t.foot.poll() is not None:
+                    raise Failure(f'switcher: expected focus {expected!r}, got {cur!r}: {ls()}')
+                time.sleep(.05)
+
+        try:
+            t.wait('the window', lambda got: len(got) == 1 and subprocess.run(
+                [self.foot, '@', 'ls'], env=dict(ENV, **env), capture_output=True).returncode == 0)
+            first_id = str(ls()[0]['id'])
+            run(self.foot, '@', 'set-title', f'--id={first_id}', 'alpha-build', env=dict(ENV, **env))
+
+            # Open a split (in tab 1) and a second tab with distinct titles
+            wait_quit = f'while [ ! -f "{os.path.join(t.tmp, "quit")}" ]; do sleep 0.05; done'
+            second_id = run(self.foot, '@', 'launch', '--type=split', '--title=beta-deploy',
+                            '/bin/sh', '-c', wait_quit, env=dict(ENV, **env)).strip()
+            third_id = run(self.foot, '@', 'launch', '--type=tab', '--title=gamma-logs',
+                           '/bin/sh', '-c', wait_quit, env=dict(ENV, **env)).strip()
+            wait_focus('gamma-logs')
+
+            # Mark alpha-build (unfocused split in tab 1) as blocked -> empty switcher picks it
+            run(self.foot, '@', 'status', f'--id={first_id}', 'blocked', 'Approve deploy?',
+                env=dict(ENV, **env))
+            t.perform('switcher')
+            wait_focus('alpha-build')
+
+            # M1 + H2: alpha-build is STILL blocked (current), and beta-deploy was tab 1's
+            # previous split, NOT the previous terminal. Empty switcher must go back to gamma-logs!
+            t.perform('switcher')
+            wait_focus('gamma-logs')
+
+            # Clear alpha-build blocked status, set working on alpha-build -> H1: working must NOT
+            # beat MRU previous terminal when query is empty
+            run(self.foot, '@', 'status', f'--id={first_id}', 'clear', env=dict(ENV, **env))
+            run(self.foot, '@', 'status', f'--id={first_id}', 'working', 'Building',
+                env=dict(ENV, **env))
+
+            # Fuzzy subsequence match ("btdp" -> "beta-deploy")
+            t.perform('switcher btdp')
+            wait_focus('beta-deploy')
+
+            # Substring match ("gamma")
+            t.perform('switcher gamma')
+            wait_focus('gamma-logs')
+
+            # Empty query: alpha-build is working, but MRU previous is beta-deploy -> beta-deploy wins
+            t.perform('switcher')
+            wait_focus('beta-deploy')
+
+            # M6: status keyword filter ("error") jumps to gamma-logs once marked error
+            run(self.foot, '@', 'status', f'--id={third_id}', 'error', 'Tests failed',
+                env=dict(ENV, **env))
+            t.perform('switcher error')
+            wait_focus('gamma-logs')
+
+            # Also reachable via shoe @ commands with Cmd+P shortcut
+            cmds = {line.split('\t')[0]: (line.split('\t') + [''])[1]
+                    for line in run(self.foot, '@', 'commands', env=dict(ENV, **env)).splitlines()
+                    if line}
+            if cmds.get('Switch Terminal') != '⌘P':
+                raise Failure(f'switcher: unexpected command entry: {cmds.get("Switch Terminal")!r}')
+            _ = second_id
+        finally:
+            out = t.quit()
+
+        if t.foot.returncode != 0:
+            raise Failure(f'foot: exit code {t.foot.returncode}\n{out}')
+
     def test_shortcuts(self):
         """foot.ini's [macos-shortcuts]: a menu item has the key given there, and no other has it; foot > Change a Shortcut… writes it"""
         t = self.Panes(self, 'shortcuts')
