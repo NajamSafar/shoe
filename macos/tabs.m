@@ -920,7 +920,6 @@ shade(NSColor *color, CGFloat amount)
     /* Before macOS 26: the tab bar draws a background of its own */
     if (@available(macOS 26, *)) {
     } else {
-        NSView *tab_bar = find_view(titlebar, @"NSTabBar");
         [self styleTabBar];
     }
 
