@@ -153,13 +153,15 @@ shade(NSColor *color, CGFloat amount)
 
     const NSRect bounds = self.bounds;
     const CGFloat width = MAX(0., NSWidth(bounds) - self.trailing);
-    [self.color setFill];
+    /* The tabs that aren't selected are a shade apart; the selected one is the terminal's color */
+    NSColor *unselected_fill = shade(self.color, .10);
+    [(self.titles.count > 1 ? unselected_fill : self.color) setFill];
     NSRectFill(NSMakeRect(0, 0, width, NSHeight(bounds)));
 
     const NSUInteger n = self.titles.count;
     const CGFloat tab_w = width / n;
-    NSColor *selected_fill = shade(self.color, .10);
-    NSColor *divider = shade(self.color, .18);
+    NSColor *selected_fill = self.color;
+    NSColor *divider = shade(self.color, .22);
 
     NSColor *base = [self.color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     const BOOL light = .299 * base.redComponent + .587 * base.greenComponent + .114 * base.blueComponent > .5;
